@@ -221,7 +221,7 @@ BREEDS = [
     B("british_shorthair", "British Shorthair", "cat", "#8d9aa8", "#cfd8e0", eye="#d89a2a", pattern="none", scale=1.02, traits=dict(energy=.45, play=.5, social=.55), blurb="Dignified plush owl of a cat."),
     B("ragdoll", "Ragdoll", "cat", "#e9dcc4", "#fdf8ee", eye="#5b8fd0", pattern="points", scale=1.05, fluffy=True, traits=dict(energy=.5, play=.6, social=.95), blurb="Goes completely limp in your arms. On purpose."),
     B("scottish_fold", "Scottish Fold", "cat", "#9aa4ae", "#d8dee4", eye="#c98a2d", pattern="stripes", scale=0.9, ear="fold", traits=dict(energy=.55, play=.6, social=.7), blurb="Rounded ears, eternal 'please?' face."),
-    B("sphynx", "Sphynx", "cat", "#e3b8a2", "#f2d3c2", eye="#4aa362", pattern="none", scale=0.88, ear="big", fluffy=False, traits=dict(energy=.85, play=.85, social=.95), blurb="Half gremlin, half heating-pad. Needs a sweater."),
+    B("sphynx", "Sphynx", "cat", "#e3b8a2", "#f2d3c2", eye="#4aa362", pattern="none", scale=0.88, ear="pointy", fluffy=False, traits=dict(energy=.85, play=.85, social=.95), blurb="Half gremlin, half heating-pad. Needs a sweater."),
     B("orange_tabby", "Orange Tabby", "cat", "#e08a3c", "#ffd9a8", eye="#b5892d", pattern="stripes", scale=1.0, traits=dict(energy=.8, play=.9, social=.85), blurb="One brain cell, shared with the whole internet."),
     B("black_cat", "Black Cat", "cat", "#3a3438", "#554b52", eye="#d8a52a", pattern="none", scale=0.95, traits=dict(energy=.75, play=.8, social=.65), blurb="A shadow that knocks things off desks for fun."),
     B("calico", "Calico", "cat", "#f0e6d6", "#e08a3c", eye="#4a7a3a", pattern="calico", scale=0.95, traits=dict(energy=.7, play=.75, social=.7), blurb="Tri-colour patchwork masterpiece."),

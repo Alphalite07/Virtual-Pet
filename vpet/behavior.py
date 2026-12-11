@@ -7,13 +7,15 @@ by utility scoring: urgent needs first, then personality- and
 breed-trait-weighted idle/play/social behaviours.
 """
 from __future__ import annotations
-import random
+import math, random
 from .data import PERSONALITIES, breed_traits, family_of
 
 STATES = ["idle", "walk", "run", "sit", "sleep", "wake", "stretch", "jump",
           "groom", "scratch", "eat", "drink", "sniff", "play", "chase_toy",
           "chase_pet", "follow_cursor", "look_cursor", "petted", "annoyed",
-          "special", "picked", "brushed", "bathed"]
+          "special", "picked", "brushed", "bathed",
+          "perch_walk", "perch_sleep", "laser_chase", "laser_crouch",
+          "focus_buddy", "trick_roll", "trick_backflip", "zoomies", "gift_bring"]
 
 _DUR = {"idle": (3, 7), "walk": (2.5, 6), "run": (2, 4), "sit": (3, 6),
         "sleep": (14, 26), "stretch": (1.6, 2.2), "jump": (0.7, 1.1),
@@ -21,7 +23,11 @@ _DUR = {"idle": (3, 7), "walk": (2.5, 6), "run": (2, 4), "sit": (3, 6),
         "sniff": (1.5, 3), "play": (2.5, 5), "special": (2.5, 5),
         "petted": (1.2, 2.2), "annoyed": (1.2, 2), "look_cursor": (2, 4),
         "follow_cursor": (3, 6), "chase_toy": (3, 6), "chase_pet": (3, 6),
-        "brushed": (2.5, 4), "bathed": (3, 5), "picked": (0.5, 1.5), "wake": (1.2, 2)}
+        "brushed": (2.5, 4), "bathed": (3, 5), "picked": (0.5, 1.5), "wake": (1.2, 2),
+        "perch_walk": (4, 9), "perch_sleep": (10, 20),
+        "laser_chase": (2, 4), "laser_crouch": (1.0, 1.8),
+        "focus_buddy": (30, 60), "trick_roll": (1.6, 2.2), "trick_backflip": (1.2, 1.8),
+        "zoomies": (2.5, 4), "gift_bring": (4, 7)}
 
 class PetBrain:
     def __init__(self, breed, personality="playful", rng=None, stats=None):
@@ -36,8 +42,12 @@ class PetBrain:
         if stats:
             for k, v in stats.items():
                 if k in self.stats:
-                    try: self.stats[k] = max(0.0, min(100.0, float(v)))
-                    except (TypeError, ValueError): pass
+                    try:
+                        f = float(v)
+                    except (TypeError, ValueError):
+                        continue
+                    if math.isfinite(f):  # NaN/inf in a hand-edited save keep the sane default
+                        self.stats[k] = max(0.0, min(100.0, f))
         self.state = "idle"
         self.state_left = 3.0
         self.hunger_rate = 0.055 * self.family.get("metabolism", 1.0)  # per second
@@ -47,9 +57,15 @@ class PetBrain:
         return self.traits.get(key, .7) * self.pers.get(key, 1.0)
 
     # -- time ----------------------------------------------------------------
+    def wants_laser(self):
+        """Playful/curious pets chase the laser; lazy/shy ones ignore it."""
+        return self.eff("play") >= 0.55 or self.eff("curious") >= 0.8
+
     def tick_stats(self, dt):
+        if not math.isfinite(dt) or dt <= 0:
+            return
         s, m = self.stats, self.family.get("metabolism", 1.0)
-        if self.state == "sleep":
+        if self.state in ("sleep", "perch_sleep"):
             s["energy"] = min(100, s["energy"] + dt * 3.2 / max(self.pers.get("lazy", 1), .4))
             s["sleepiness"] = max(0, s["sleepiness"] - dt * 3.2)
             s["hunger"] = max(0, s["hunger"] - dt * self.hunger_rate * 0.4)
@@ -57,7 +73,7 @@ class PetBrain:
         else:
             s["hunger"] = max(0, s["hunger"] - dt * self.hunger_rate)
             s["thirst"] = max(0, s["thirst"] - dt * 0.04 * m)
-            drain = dt * 0.05 * m * (1.35 if self.state in ("run", "chase_toy", "play", "jump") else 1.0)
+            drain = dt * 0.05 * m * (1.35 if self.state in ("run", "chase_toy", "play", "jump", "zoomies", "laser_chase") else 1.0)
             s["energy"] = max(0, s["energy"] - drain)
             s["sleepiness"] = min(100, s["sleepiness"] + dt * 0.055 * m)
             s["cleanliness"] = max(0, s["cleanliness"] - dt * 0.012)
@@ -67,8 +83,13 @@ class PetBrain:
         s["affection"] = max(0, min(100, s["affection"] - dt*0.008))
 
     def apply_offline(self, seconds):
-        """Cap offline decay so pets don't starve while the app is closed."""
-        self.tick_stats(min(seconds, 7200) * 0.25)
+        """Cap offline decay so pets don't starve while the app is closed.
+
+        Elapsed time is clamped to [0, 7200] *before* scaling, so a clock
+        that jumped backwards can never run stats in reverse."""
+        if not math.isfinite(seconds):
+            return
+        self.tick_stats(max(0.0, min(seconds, 7200.0)) * 0.25)
 
     # -- reactions (called by PetWindow interactions) -----------------------
     def react_petted(self):
@@ -128,10 +149,22 @@ class PetBrain:
             if s["energy"] > 96 or s["hunger"] < 8 or s["sleepiness"] < 5:
                 self.set_state("wake"); return self.state
             self.set_state("sleep"); return self.state
+        if self.state == "perch_sleep":
+            if s["energy"] > 96 or s["hunger"] < 8 or s["sleepiness"] < 5:
+                self.set_state("wake"); return self.state
+            self.set_state("perch_sleep"); return self.state
         if ctx.get("has_item"):
             self.set_state("eat" if ctx.get("item_kind") != "water" else "drink"); return self.state
         if ctx.get("has_toy"):
             self.set_state("chase_toy"); return self.state
+        if ctx.get("laser_active") and self.wants_laser():
+            dist = ctx.get("laser_dist", 9999)
+            self.set_state("laser_crouch" if dist is not None and dist < 120 else "laser_chase",
+                           short=(dist is not None and dist < 120))
+            return self.state
+        if ctx.get("focus_active"):
+            self.set_state("focus_buddy")
+            return self.state
         # urgent needs
         if s["energy"] < 16 or s["sleepiness"] > 88:
             self.set_state("sleep" if s["energy"] < 10 else "idle"); return self.state
@@ -170,6 +203,16 @@ class PetBrain:
             w["sniff"] = 1.6; w["walk"] += 1.0
         if s["cleanliness"] < 35:
             w["groom"] = 2.4
+        if ctx.get("has_ledge"):
+            # climbers (curious/playful breeds & personalities) hop up to
+            # window ledges; sleepy ones may nap up there
+            w["perch_walk"] = 1.35 * (0.45 + self.eff("curious") + self.eff("play")) / 2
+            if s["sleepiness"] > 55 or s["energy"] < 30:
+                w["perch_sleep"] = 1.6 * self.pers.get("lazy", 1) * (0.5 + self.eff("curious"))
+        tricks = [t for t in ctx.get("tricks", []) if t in STATES]
+        if tricks and s["happiness"] > 82 and r.random() < 0.14:
+            self.set_state(r.choice(tricks))
+            return self.state
         choices = list(w.keys()); weights = [max(w[c], .01) for c in choices]
         nxt = r.choices(choices, weights=weights)[0]
         self.set_state(nxt)

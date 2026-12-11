@@ -16,8 +16,6 @@ from .data import FAMILIES
 CANVAS_W, CANVAS_H, GROUND_Y = 280, 220, 188
 _LENGTHS = {"dachshund": 1.5, "corgi": 0.9, "ferret": 1.5, "otter": 1.4, "mouse": 1.45,
             "rat": 1.4, "capybara": 1.1, "elephant": 1.05, "whippet": 1.25}
-_DARK_BREEDS = {"panda"}
-
 def C(hexs, darker=100):
     c = QColor(hexs) if isinstance(hexs, str) else QColor(hexs)
     return c.darker(darker) if darker != 100 else c
@@ -43,7 +41,22 @@ class _P:
 
     def fill_pen(self, fill, outline=None):
         self.p.setBrush(QBrush(fill))
-        self.pen(outline if outline is not None else fill.darker(118))
+        if outline is None:
+            # Soft tinted outline: a shade of the fill itself, never pure
+            # black and never the same harsh bite on dark fur as on pale fur.
+            lum = (fill.red() * 299 + fill.green() * 587 + fill.blue() * 114) / 1000
+            outline = fill.darker(124) if lum > 95 else fill.darker(108)
+        self.pen(outline)
+
+    def soft_ell(self, x, y, rx, ry, col, rot=0.0):
+        """Filled ellipse with no stroke (shadows, highlights, blush)."""
+        self.p.setPen(Qt.PenStyle.NoPen)
+        self.p.setBrush(QBrush(col))
+        if rot:
+            self.p.save(); self.p.translate(x, y); self.p.rotate(rot)
+            self.p.drawEllipse(QPointF(0, 0), rx, ry); self.p.restore()
+        else:
+            self.p.drawEllipse(QPointF(x, y), rx, ry)
 
     def circ(self, x, y, r, fill):
         self.fill_pen(fill)
@@ -99,7 +112,8 @@ def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=
 
     # ---- pose parameters from animation state ----------------------------
     gait_f = 6.0 * fam["gait"] * (2.0 if state == "run" or state == "chase_toy" else 1.0)
-    moving = state in ("walk", "run", "chase_toy", "chase_pet", "follow_cursor")
+    moving = state in ("walk", "run", "chase_toy", "chase_pet", "follow_cursor",
+                       "perch_walk", "laser_chase", "zoomies")
     phase = t * gait_f
     bob = (abs(math.sin(phase)) * (5 if state in ("run", "chase_toy") else 2.2)) if moving else \
         (math.sin(t * 1.5) * 1.2 if state == "idle" else 0.0)
@@ -122,13 +136,58 @@ def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=
     elif state == "petted": body_rot = math.sin(t * 9) * 2.5; head_tilt = math.sin(t * 7) * 5
     elif state == "annoyed": ear_back = 1.0
     elif state == "look_cursor": head_tilt = max(-8, min(8, look[1] * 6))
+    elif state == "laser_crouch":
+        # coiled spring about to pounce: low, wiggling, locked on target
+        leg_mode = "sit"; head_drop = 10; body_rot = math.sin(t * 10) * 3
+    elif state == "focus_buddy":
+        leg_mode = "sit"; head_drop = 6
+    elif state == "zoomies":
+        y_off -= abs(math.sin(t * 7)) * 9
+    elif state == "trick_backflip":
+        y_off -= abs(math.sin(t * 3.4)) * 26; leg_mode = "tucked"
     if cfg.get("_excited"): y_off -= abs(math.sin(t * 6)) * 4
+
+    # ---- squash & stretch ---------------------------------------------------
+    # Volume-preserving: sx = 1/sqrt(sy).  Jumps/binkies stretch while
+    # airborne and squash on landing; a boop (petted) squashes briefly.
+    sy = 1.0
+    if state == "jump" or (state == "play" and breed["family"] == "rabbit"):
+        air = abs(math.sin(t * 5.5))
+        sy = 1.0 + 0.13 * air - 0.11 * max(0.0, 1.0 - air * 3.0)
+    elif state == "petted":
+        sy = 1.0 - 0.08 * (0.5 + 0.5 * math.sin(t * 9))
+    elif state == "play":
+        sy = 1.0 + 0.05 * math.sin(t * 4.2)
+    elif state == "picked":
+        sy = 1.0 + 0.04 * math.sin(t * 6)
+    sx = 1.0 / math.sqrt(sy) if sy > 0 else 1.0
 
     painter.save()
     painter.translate(CANVAS_W / 2, 0)
     painter.scale(facing, 1)
     painter.translate(-CANVAS_W / 2, 0)
+    # Grounded contact shadow: shrinks and softens as the pet leaves the
+    # ground (jump height, dragged aloft, or airborne from the window's
+    # point of view via cfg["_airborne"]).  Drawn unrotated so it never
+    # swings with body tilts.
+    air = cfg.get("_airborne")
+    if air is None:
+        air = max(0.0, -y_off) / 22.0
+    air = max(0.0, min(float(air), 1.5))
+    sh_rx = 54 * (1.0 - 0.42 * air / 1.5)
+    sh_alpha = int(74 * (1.0 - 0.55 * min(air, 1.0)))
+    if sh_alpha > 4:
+        d.soft_ell(140, GROUND_Y + 7, sh_rx, 7.5, QColor(62, 42, 22, sh_alpha))
     if body_rot: painter.translate(140, GROUND_Y); painter.rotate(body_rot); painter.translate(-140, -GROUND_Y)
+    if sy != 1.0:
+        # pivot at the ground contact point so feet stay planted while the
+        # body volume redistributes
+        painter.translate(140, GROUND_Y); painter.scale(sx, sy); painter.translate(-140, -GROUND_Y)
+    # full-body trick rotations pivot around the torso centre
+    if state == "trick_roll":
+        painter.translate(140, 118); painter.rotate((t * 170) % 360); painter.translate(-140, -118)
+    elif state == "trick_backflip":
+        painter.translate(140, 118); painter.rotate(-((t * 215) % 360)); painter.translate(-140, -118)
 
     body_kind = fam["body"]
     if body_kind == "bird":
@@ -188,7 +247,10 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     wag_speed = {"wag": 11, "bushy": 2.2, "long": 1.6, "swish": 1.8, "curly": 3.0}.get(tail_type, 2.0)
     wag_amp = {"wag": 16, "bushy": 8, "long": 12, "swish": 22, "curly": 6}.get(tail_type, 8)
     if happy or state in ("play", "petted"): wag_speed *= 1.8
-    wag = math.sin(t * wag_speed) * wag_amp
+    # Secondary motion: a lagged second harmonic so the tail tip trails
+    # the root instead of moving as one rigid sine.  Sleeping tails settle.
+    wag = math.sin(t * wag_speed) * wag_amp + math.sin(t * wag_speed - 1.15) * wag_amp * 0.35
+    if sleeping: wag *= 0.25
     rx, ry = cx - body_w / 2, body_cy - 4  # tail root
 
     leg_w = max(11.0, body_h * 0.19)
@@ -208,6 +270,9 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     belly_draw = belly if _is_light(belly) else fur.lighter(118)
     d.ell(cx + 6, bot - body_h * 0.16, body_w * .33, body_h * .24, belly_draw)
     _pattern_on(d, breed, pattern, cx, body_cy, body_w, body_h, pat_col, fur, belly, t)
+    # soft top-light so the body reads as a rounded volume, not a flat disc
+    d.soft_ell(cx - body_w * .16, top + body_h * .20, body_w * .28, body_h * .15,
+               QColor(255, 255, 255, 26))
     p.restore()
     if breed["family"] == "sheep" or fluffy:
         _fluff_edge(d, cx, body_cy, body_w, body_h, C(cfg.get("fur", breed["fur"])).lighter(108), sleeping)
@@ -216,7 +281,14 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     if cfg.get("accessory") == "sweater":
         acc = C(cfg.get("acc_color", "#d95f5f"))
         p.save(); p.setClipPath(path)
-        d.ell(cx - body_w * .08, body_cy + 2, body_w * .24, body_h * .52, acc)
+        # torso band over the front half of the body (not a floating oval):
+        # clipped by the body path, flat hem at the back edge, trim at neck.
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(acc))
+        p.drawRect(QRectF(cx - body_w * .02, top - 4, body_w * .52, body_h + 8))
+        p.setBrush(QBrush(acc.darker(118)))
+        p.drawRect(QRectF(cx - body_w * .02, top - 4, 5, body_h + 8))  # hem shadow line
+        p.setBrush(QBrush(acc.lighter(112)))
+        p.drawRect(QRectF(cx + body_w * .44, top - 4, 6, body_h + 8))  # neck trim
         p.restore()
 
     # near legs over body bottom edge
@@ -227,6 +299,14 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     hx = cx + body_w / 2 - 4
     hy = top + 16 + head_drop + (2 if sleeping else 0)
     hr = 34 * head_mul
+    # keep the whole head inside the canvas — kawaii heads on long-legged
+    # breeds otherwise clip ears/antlers/muzzle at the widget edges.
+    # Clearance needed above hy differs by ear type (antler tips and
+    # long ears reach ~2 head-radii above the head centre).
+    _ear_clear = {"antler": 2.02, "long": 1.97, "tuft": 1.78, "pointy": 1.55,
+                  "round": 1.15, "big": 1.28, "crest": 1.4}.get(ear_type, 1.3)
+    hy = max(hy, hr * _ear_clear + 8)
+    hx = min(hx, CANVAS_W - 8 - hr * 1.45)
     hlen = 1.18 if cfg.get("style") == "realistic" else 1.0
     if breed["family"] == "horse": hlen = 1.35
     # mane for horses/donkeys: dark triangles down the back of the neck
@@ -249,10 +329,14 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     if breed["family"] == "monkey":
         d.ell(hr * .12, 2, hr * .62, hr * .55, C("#ecd3ac"))  # tan face
     _face(d, breed, fam, hr, hlen, eye_c, dark, belly, state, t, blink, happy,
-          cfg, eye_mul, ear_back)
+          cfg, eye_mul, ear_back, fur)
+    # Head accessories live INSIDE the head transform so collars, bows,
+    # hats and glasses follow head drops/tilts (sleeping, eating, boops)
+    # instead of floating where the head used to be.
+    _accessory(d, cfg, 0, -hr * .78, hr, fur, t, state)
     p.restore()
-
-    _accessory(d, cfg, hx, hy - hr * .72, hr, belly if pattern == "saddle" else fur)
+    if cfg.get("_focus_prop"):
+        _draw_focus_prop(d, cfg["_focus_prop"], hx, hy, hr, gy)
     if state == "groom":
         # paw raised to face (cats / rabbits / dogs)
         paw_y = hy + hr * .45 + math.sin(t * 6) * 4
@@ -265,14 +349,16 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
 def _legs(d, cx, body_w, gy, leg_len, base, light, phase, moving, leg_mode, t, state, fam, breed, near=False, leg_w=13.0):
     offs = [(-body_w * .36, 0.0), (body_w * .34, math.pi)]
     if near: offs = [(-body_w * .34, math.pi), (body_w * .36, 0.0)]
-    col = base if near else base.darker(118)
+    col = base  # caller already shades far legs via `dark`; don't darken twice
     for ox, ph in offs:
         x = cx + ox
         hip_y = gy - leg_len
         if leg_mode == "sit" and ox < 0:
-            # folded hind leg: flat haunch blob
-            d.ell(x + 8, gy - 9, 20, 10, col, rot=-12)
-            d.ell(x + 22, gy - 3, 10, 5, col)
+            # folded hind leg: thigh connects body-bottom to a ground haunch
+            # (a lone ground blob looked detached from the body)
+            d.thick_line([(x + 4, hip_y + 14), (x + 14, gy - leg_len * .34)], col, leg_w * .9)
+            d.ell(x + 12, gy - leg_len * .30, 21, 13, col, rot=-14)
+            d.ell(x + 24, gy - 3, 10, 5, col)
             continue
         swing = math.sin(phase + ph) * (14 if state in ("run", "chase_toy") else 9) if moving else 0
         lift = max(0.0, math.sin(phase + ph)) * (10 if moving else 0)
@@ -282,9 +368,10 @@ def _legs(d, cx, body_w, gy, leg_len, base, light, phase, moving, leg_mode, t, s
             d.thick_line([(x, hip_y - 6), (x + 26, gy - leg_len * .2), (x + 34, gy - 2)], col, leg_w)
             d.ell(x + 36, gy - 3, 9, 5, col); continue
         if leg_mode == "dangle":
-            swing = math.sin(t * 4 + ph) * 6; lift = 0
-            d.thick_line([(x, hip_y - 4), (x + swing, gy - leg_len * .45)], col, leg_w)
-            d.ell(x + swing, gy - leg_len * .45 + 4, 8, 5, col); continue
+            # dangling legs splay outward and paddle, clearly "picked up"
+            swing = math.sin(t * 4 + ph) * 10 + (7 if ox > 0 else -7); lift = 0
+            d.thick_line([(x, hip_y - 4), (x + swing, gy - leg_len * .42)], col, leg_w)
+            d.ell(x + swing, gy - leg_len * .42 + 4, 8, 5, col); continue
         if leg_mode == "tucked":
             continue
         foot_x, foot_y = x + swing, gy - lift
@@ -306,8 +393,8 @@ def _tail(d, breed, tail_type, rx, ry, wag, t, fur, belly, dark, pat_col, state)
             pts.append((rx - 4 - math.cos(a) * rr * .8, ry - 16 - math.sin(a) * rr * .6 + wag * .15))
         d.thick_line(pts, fur, 8); return
     if tail_type == "bushy":
-        d.ell(rx - 20, ry + wag * .4 + 4, 26, 17, fur, rot=-24 + wag * .4)
-        d.ell(rx - 12, ry + wag * .4 - 2, 16, 11, fur.lighter(112), rot=-24)
+        d.ell(rx - 13, ry + wag * .4 + 4, 26, 17, fur, rot=-24 + wag * .4)
+        d.ell(rx - 6, ry + wag * .4 - 2, 16, 11, fur.lighter(112), rot=-24)
         if breed["family"] == "fox": d.circ(rx - 40, ry + wag * .4 + 12, 7, C("#ffffff"))
         return
     if tail_type == "ringed":
@@ -325,7 +412,9 @@ def _tail(d, breed, tail_type, rx, ry, wag, t, fur, belly, dark, pat_col, state)
     tip_y = ry - (2 if tail_type != "long" else 6) + wag
     d.thick_line([(rx, ry), (rx - reach * .55, ry + 8 + wag * .5), (rx - reach, tip_y)], fur, 10 if tail_type != "short" else 8)
     if breed["family"] == "cat" and state == "sleep":
-        d.thick_line([(rx - reach, tip_y), (rx - reach - 14, tip_y + 26)], fur, 8)
+        # curls gently around the body (monotonic curve, no kink)
+        d.thick_line([(rx - reach, tip_y), (rx - reach - 5, tip_y + 9),
+                      (rx - reach - 10, tip_y + 18), (rx - reach - 12, tip_y + 27)], fur, 8)
 
 
 def _pattern_on(d, breed, pattern, cx, cy, bw, bh, pat_col, fur, belly, t):
@@ -365,10 +454,11 @@ def _pattern_on(d, breed, pattern, cx, cy, bw, bh, pat_col, fur, belly, t):
 
 
 def _fluff_edge(d, cx, cy, bw, bh, col, sleeping):
-    n = 11
+    n = 9
     for i in range(n):
         ux = -bw/2 + (i + .5) * bw / n
-        d.circ(cx + ux, cy - bh/2 + 6, bw / n * .30, col)
+        # un-outlined overlapping scallops merge into one fluffy silhouette
+        d.soft_ell(cx + ux, cy - bh/2 + 5, bw / n * .42, bw / n * .38, col)
 
 
 def _spikes(d, cx, top, bw):
@@ -383,8 +473,14 @@ def _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False,
     ox = -hr * .28 if far else hr * .12
     ex, ey = ox, -hr * .78
     col = fur.darker(112) if far else fur
-    inner = C("#f2b8c6")
+    # pink inner ears only where they belong; farm/wild round ears get a
+    # fur-toned inner instead of a pink target-bullseye
+    inner = C("#f2b8c6") if breed["family"] in ("cat", "dog", "mouse", "rat", "hamster", "rabbit") \
+        else fur.lighter(118)
     droop = 14 if ear_back else 0
+    # floppy-ear follow-through: ears lag the gait bob by a beat
+    _moving = state in ("walk", "run", "chase_toy", "chase_pet", "follow_cursor", "jump", "play")
+    ear_lag = math.sin(t * 6.0 - 1.0) * 6 if _moving else math.sin(t * 2.2 - 0.7) * 1.6
     if breed["family"] == "elephant" and not far:
         d.ell(-hr * .32, hr * .22, hr * .58, hr * .72, fur.darker(108), rot=8 + math.sin(t*2)*3)
         d.ell(-hr * .26, hr * .24, hr * .36, hr * .48, C("#c9a9a4"), rot=8)
@@ -399,8 +495,10 @@ def _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False,
             for i in (-1, 0, 1):
                 d.thick_line([(ex + i * 5, ey - hr * .55), (ex + i * 8, ey - hr * .95)], fur, 4)
     elif ear_type == "floppy":
-        d.ell(ex - (6 if far else 0), ey + hr * .5, hr * .30, hr * .62, col, rot=10 + droop + math.sin(t*2)*2)
-        if not far: d.ell(ex + 3, ey + hr * .55, hr * .16, hr * .4, inner, rot=10)
+        fx = ex - hr * .42  # hangs beside the cheek, not on the face
+        d.ell(fx - (6 if far else 0), ey + hr * .55, hr * .30, hr * .66, col,
+              rot=12 + droop + ear_lag)
+        if not far: d.ell(fx + 3, ey + hr * .6, hr * .16, hr * .44, inner, rot=12 + ear_lag)
     elif ear_type == "fold":
         d.poly([(ex - hr * .3, ey + hr * .34), (ex + hr * .1, ey + hr * .02), (ex + hr * .3, ey + hr * .3)], col)
     elif ear_type in ("round", "big"):
@@ -408,18 +506,20 @@ def _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False,
         d.circ(ex, ey + hr * .1, r, col)
         d.circ(ex, ey + hr * .1, r * .55, inner)
     elif ear_type == "long":
-        d.ell(ex, ey - hr * .35, hr * .20, hr * .78, col, rot=(-4 if far else 7) + droop)
-        if not far: d.ell(ex + 2, ey - hr * .3, hr * .10, hr * .5, inner, rot=7)
+        d.ell(ex, ey - hr * .35, hr * .20, hr * .78, col, rot=(-4 if far else 7) + droop + ear_lag * .7)
+        if not far: d.ell(ex + 2, ey - hr * .3, hr * .10, hr * .5, inner, rot=7 + ear_lag * .7)
     elif ear_type == "horn":
         if not far:
             # ears below horns
             d.ell(ex - hr * .55, ey + hr * .55, hr * .26, hr * .16, col, rot=-18)
             d.ell(ex + hr * .5, ey + hr * .5, hr * .26, hr * .16, col, rot=18)
+            # horn sweeps from the skull, up and out — anchored at both
+            # ends' base so it never floats as a detached hook
             arc_pts = []
             for i in range(9):
                 u = i / 8
-                arc_pts.append((ex + hr * .15 + u * hr * .75,
-                                ey - math.sin(u * math.pi * .85) * hr * .62 + u * 2))
+                arc_pts.append((-hr * .05 + u * hr * .85,
+                                -hr * .42 - math.sin(u * math.pi * .62) * hr * .5 + u * hr * .18))
             d.thick_line(arc_pts, C("#e5d8bd"), 6)
             d.circ(arc_pts[-1][0], arc_pts[-1][1], 3.5, C("#e5d8bd"))
         else:
@@ -428,8 +528,10 @@ def _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False,
         if not far and breed["id"] != "fawn":
             base = (ex + hr * .25, ey + hr * .1)
             d.thick_line([base, (base[0] + 8, base[1] - hr * .8)], C("#a9805a"), 6)
+            sc = hr / 34.0  # branch proportions scale with the head
             for bx, by, tx, ty in [(6,-14,20,-26), (2,-24,16,-40), (8,-30,26,-44)]:
-                d.thick_line([(base[0]+bx, base[1]+by), (base[0]+tx, base[1]+ty)], C("#a9805a"), 4)
+                d.thick_line([(base[0]+bx*sc, base[1]+by*sc), (base[0]+tx*sc, base[1]+ty*sc)],
+                             C("#a9805a"), 4)
             d.ell(ex - hr * .35, ey + hr * .5, hr * .24, hr * .15, col, rot=-16)
         elif not far:
             d.ell(ex - hr * .3, ey + hr * .45, hr * .3, hr * .18, col, rot=-14)
@@ -440,7 +542,7 @@ def _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False,
 
 def _head_pattern(d, breed, pattern, pat_col, hr, belly):
     if pattern == "mask":
-        d.ell(hr * .35, hr * .1, hr * .62, hr * .55, pat_col)
+        d.ell(hr * .30, hr * .1, hr * .50, hr * .52, pat_col)
     elif pattern == "panda":
         d.ell(hr * .30, -hr * .08, hr * .34, hr * .46, pat_col, rot=24)
         d.ell(-hr * .85, -hr * .75, hr * .3, hr * .3, pat_col)
@@ -454,38 +556,61 @@ def _head_pattern(d, breed, pattern, pat_col, hr, belly):
         d.ell(hr * .65, -hr * .5, hr * .3, hr * .28, C("#3d3833"))
 
 
-def _face(d, breed, fam, hr, hlen, eye_c, dark, belly, state, t, blink, happy, cfg, eye_mul, ear_back):
+def _glossy_eye(d, ex, ey, er, eye_c, look=(0.0, 0.0)):
+    """Iris + pupil + two catchlights (main sparkle + faint bounce)."""
+    lx, ly = look
+    d.circ(ex, ey, er, eye_c.lighter(122))
+    d.circ(ex + lx * 2.4, ey + ly * 2.0, er * .55, C("#17110d"))
+    d.circ(ex + lx * 2.4 + er * .34, ey + ly * 2.0 - er * .36, er * .28, C("#ffffff"))
+    d.soft_ell(ex + lx * 2.4 - er * .32, ey + ly * 2.0 + er * .34, er * .16, er * .12,
+               QColor(255, 255, 255, 150))
+
+
+def _face(d, breed, fam, hr, hlen, eye_c, dark, belly, state, t, blink, happy, cfg, eye_mul, ear_back, fur=None):
     p = d.p
     ex, ey = hr * .42, -hr * .08
     er = 6.2 * eye_mul
     closed = blink or state == "sleep"
     happy_eyes = happy or state == "petted"
+    surprised = state == "picked"
+    if surprised: er *= 1.45
     if breed["family"] == "owl":
         # big facial discs with both eyes visible-ish on the side head
         d.ell(ex + hr * .1, ey, hr * .52, hr * .5, belly)
         for dx in (-hr * .18, hr * .34):
-            d.circ(ex + dx, ey, er * 1.5, eye_c); d.circ(ex + dx + 2, ey - 2, er * .45, C("#ffffff"))
+            _glossy_eye(d, ex + dx, ey, er * 1.5, eye_c)
     elif closed:
         d.thick_line([(ex - er, ey), (ex + er, ey + 1)], dark, 2.5)
     elif happy_eyes:
         d.thick_line([(ex - er, ey + 2), (ex, ey - er * .8), (ex + er, ey + 2)], dark, 2.5)
     else:
         lx, ly = cfg.get("_look", (0, 0))
-        d.circ(ex, ey, er, eye_c)
-        d.circ(ex + lx * 2.4, ey + ly * 2.0, er * .55, C("#17110d"))
-        d.circ(ex + lx * 2.4 + er * .35, ey + ly * 2.0 - er * .35, er * .28, C("#ffffff"))
+        if surprised:  # wide sclera-ringed eye: "!!" while being carried
+            d.circ(ex, ey, er * 1.18, C("#ffffff"))
+        _glossy_eye(d, ex, ey, er, eye_c, (lx, ly))
         if cfg.get("gender") == "Female":
             d.thick_line([(ex + er * .5, ey - er * .7), (ex + er * 1.1, ey - er * 1.2)], dark, 1.8)
+        if cfg.get("_sleepy") and fur is not None:
+            # drowsy half-lid drooping over the top of the eye
+            from PyQt6.QtGui import QPainterPath
+            p.save()
+            clip = QPainterPath(); clip.addEllipse(QRectF(ex - er, ey - er, er * 2, er * 2))
+            p.setClipPath(clip)
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(fur))
+            p.drawRect(QRectF(ex - er - 1, ey - er - 1, er * 2 + 2, er * 0.95))
+            p.restore()
+            d.thick_line([(ex - er, ey - er * .05), (ex + er, ey - er * .05)], dark, 1.6)
     if ear_back:  # annoyed brow
         d.thick_line([(ex - er - 2, ey - er - 7), (ex + er + 2, ey - er - 2)], dark, 2.2)
-    # blush
+    _mouth(d, breed, fam, hr, hlen, state, t, happy)
+    # blush AFTER the mouth/muzzle so it can't be painted over
     if cfg.get("style") == "kawaii" or happy:
-        d.ell(hr * .78, hr * .28, hr * .20, hr * .11, C("#f5a3b8"))
+        a = 235 if cfg.get("style") == "kawaii" else 200
+        d.soft_ell(hr * .74, hr * .22, hr * .21, hr * .12, QColor(245, 163, 184, a))
     # whiskers
     if fam["snout"] in ("cat",) or breed["family"] in ("mouse", "rat", "hamster", "chinchilla"):
         for i, dy in enumerate((-4, 0, 4)):
-            d.thick_line([(hr * .95, hr * .3 + dy), (hr * 1.5, hr * .18 + dy * 2)], dark, 1.2)
-    _mouth(d, breed, fam, hr, hlen, state, t, happy)
+            d.thick_line([(hr * .95, hr * .3 + dy), (hr * 1.40, hr * .18 + dy * 2)], dark, 1.2)
 
 
 def _mouth(d, breed, fam, hr, hlen, state, t, happy):
@@ -518,19 +643,24 @@ def _mouth(d, breed, fam, hr, hlen, state, t, happy):
     nose_col = C("#e58aa0") if sn in ("cat", "round") else C("#2e2320")
     if sn == "cat":
         d.poly([(mz - 4, my - 5), (mz + 5, my - 2), (mz - 3, my + 3)], nose_col)
-        d.thick_line([(mz - 3, my + 3), (mz - 3, my + 7), (mz - 10, my + 9)], dark_nose(), 1.8)
-        d.thick_line([(mz - 3, my + 7), (mz + 4, my + 9)], dark_nose(), 1.8)
+        if state == "picked":
+            d.ell(mz - 2, my + 9, 4.5, 5.5, C("#7a2e35"))  # small surprised "o"
+        else:
+            d.thick_line([(mz - 3, my + 3), (mz - 3, my + 7), (mz - 10, my + 9)], dark_nose(), 1.8)
+            d.thick_line([(mz - 3, my + 7), (mz + 4, my + 9)], dark_nose(), 1.8)
         if breed["family"] == "rabbit":
             d.circ(mz, my - 2, 2.4 + abs(math.sin(t * 10)) * 1.1, C("#f2a3b8"))
         return
     d.ell(mz, my - 2, hr * .26, hr * .17, belly_col(breed))
     d.ell(mz + hr * .12, my - 4, 6, 4.5, nose_col)
-    if eating:
-        open_ = (math.sin(t * 8) * .5 + .5) * 7
-        d.ell(mz, my + 6 + chewing, 8, 3 + open_, C("#7a2e35"))
-        d.ell(mz, my + 8 + chewing, 5, 3, C("#f28aa0"))
+    if state == "picked":
+        d.ell(mz, my + 9, 5, 6.5, C("#7a2e35"))  # surprised little "o"
+    elif eating:
+        open_ = (math.sin(t * 8) * .5 + .5) * 6
+        d.ell(mz, my + 6 + chewing, 7, 3 + open_, C("#7a2e35"))
+        d.ell(mz - 1, my + 7 + chewing, 4, 2.4, C("#f28aa0"))  # tongue stays inside the mouth
     elif state == "drink":
-        d.ell(mz, my + 8, 5, 7, C("#f28aa0"))
+        d.ell(mz, my + 8, 4.5, 6, C("#f28aa0"))
     elif happy or state == "petted":
         p.setBrush(QBrush(C("#7a2e35"))); d.pen(C("#7a2e35"))
         p.drawPie(QRectF(mz - 8, my + 2, 16, 13), 0, 180 * 16)
@@ -542,46 +672,127 @@ def _mouth(d, breed, fam, hr, hlen, state, t, happy):
     else:
         d.thick_line([(mz - 7, my + 7 + chewing * .4), (mz + 8, my + 7 - chewing * .4)], dark_nose(), 1.8)
     if breed["family"] == "rabbit":
-        d.circ(mz - hr * .2, my - 3, 3 + abs(math.sin(t * 10)) * 1.8, C("#f2a3b8"))
+        d.circ(mz - hr * .2, my - 3, 2.4 + abs(math.sin(t * 10)) * 1.1, C("#f2a3b8"))
     if breed["family"] == "goat" and state == "special":
         d.ell(mz, my + 8, 6, 5 + abs(math.sin(t * 6)) * 3, C("#7a2e35"))  # bleat
+
+
+def _draw_focus_prop(d, kind, hx, hy, hr, gy):
+    """Tiny steaming mug or open book for focus_buddy, anchored at the
+    front paws (quadruped caller) — stays inside canvas bounds."""
+    p = d.p
+    if kind == "mug":
+        x, y = hx + hr * .55, gy - 16
+        p.save(); p.translate(x, y); p.rotate(math.sin(0.0) * 0)
+        # steam wisps (drawn first, behind mug rim)
+        for dx in (-5, 4):
+            pts = [(dx, -14), (dx - 3, -20), (dx + 3, -26)]
+            d.thick_line(pts, QColor(200, 215, 225, 190), 2.2)
+        d.ell(0, 0, 11, 9, C("#e58aa0"))            # mug body
+        d.ell(0, -7, 10, 3.5, C("#8a5a3a"))         # cocoa surface
+        p.setBrush(Qt.BrushStyle.NoBrush); d.pen(C("#e58aa0").darker(115), 2.5)
+        p.drawEllipse(QPointF(11, 0), 5, 6)         # handle
+        p.restore()
+    else:  # open book resting at the chest/paws, sized to the head
+        x, y = hx - hr * .2, hy + hr * 1.25
+        hw, hh = hr * .58, hr * .34
+        p.save(); p.translate(x, y); p.rotate(-4)
+        d.poly([(-hw, -hh * .8), (0, -hh * .3), (0, hh), (-hw, hh * .5)], C("#fdf6e9"))
+        d.poly([(hw, -hh * .8), (0, -hh * .3), (0, hh), (hw, hh * .5)], C("#f7ecd4"))
+        d.thick_line([(0, -hh * .3), (0, hh)], C("#b08a5f"), 2)
+        for i, dy in enumerate((-hh * .2, 0.0, hh * .2)):
+            d.thick_line([(-hw * .8, dy - 2), (-hw * .18, dy)], C("#9a8d7a"), 1.4)
+            d.thick_line([(hw * .18, dy), (hw * .8, dy - 2)], C("#9a8d7a"), 1.4)
+        p.restore()
 
 
 def dark_nose(): return C("#4a3430")
 def belly_col(breed): return C(breed.get("belly", "#f5ead9"))
 
 
-def _accessory(d, cfg, hx, topy, hr, fur):
+def _accessory(d, cfg, hx, topy, hr, fur, t=0.0, state="idle"):
+    """Anchored accessories.  Quadrupeds call this inside the head
+    transform (hx=0, topy=-0.78hr); round/bird/penguin callers pass the
+    head's absolute top.  Hats/bows/flower get a lagged tilt so they
+    trail motion instead of moving rigidly with the skull."""
     acc = cfg.get("accessory", "none")
     if acc == "none": return
     col = C(cfg.get("acc_color", "#d95f5f"))
+    lazy = state in ("walk", "run", "chase_toy", "jump", "play", "picked", "petted")
+    lag = math.sin(t * 7.0 - 1.0) * 5 if lazy else math.sin(t * 2.2 - 0.8) * 1.5
     if acc == "collar":
-        d.thick_line([(hx - hr * .55, topy + hr * 1.75), (hx + hr * .45, topy + hr * 1.95)], col, 7)
-        d.circ(hx + hr * .1, topy + hr * 2.05, 5, C("#f2c14e"))
+        # band hugging the bottom of the head/neck, tag at the throat
+        d.thick_line([(hx - hr * .52, topy + hr * 1.58), (hx - hr * .1, topy + hr * 1.78),
+                      (hx + hr * .38, topy + hr * 1.70)], col, 7)
+        d.circ(hx + hr * .02, topy + hr * 1.88, 5, C("#f2c14e"))
     elif acc == "bow":
-        x, y = hx - hr * .2, topy + hr * .15
+        x, y = hx - hr * .2, topy + hr * .18
+        d.p.save(); d.p.translate(x, y); d.p.rotate(lag); d.p.translate(-x, -y)
         d.poly([(x, y), (x - 13, y - 8), (x - 13, y + 8)], col)
         d.poly([(x, y), (x + 13, y - 8), (x + 13, y + 8)], col)
         d.circ(x, y, 4.5, col.darker(118))
+        d.p.restore()
     elif acc == "hat":
-        x, y = hx - hr * .1, topy + hr * .05
-        d.ell(x, y, hr * .62, hr * .30, col)
-        d.ell(x + hr * .3, y + 3, hr * .42, hr * .14, col.darker(112))
+        # dome sitting at the ear bases (pointy ears peek out behind it)
+        # with a forward brim, tilted by lagged secondary motion
+        x, y = hx - hr * .12, topy + hr * .34
+        d.p.save(); d.p.translate(x, y); d.p.rotate(lag - 6); d.p.translate(-x, -y)
+        d.ell(x, y - hr * .16, hr * .52, hr * .34, col)
+        d.ell(x + hr * .3, y + hr * .02, hr * .44, hr * .13, col.darker(112))
+        d.p.restore()
     elif acc == "flower":
-        x, y = hx + hr * .55, topy + hr * .35
+        x, y = hx - hr * .58, topy + hr * .38  # behind the near ear, never over the eye
+        d.p.save(); d.p.translate(x, y); d.p.rotate(lag * .6); d.p.translate(-x, -y)
         for i in range(5):
             a = i / 5 * math.tau
             d.circ(x + math.cos(a) * 7, y + math.sin(a) * 7, 5, col)
         d.circ(x, y, 4, C("#f2c14e"))
+        d.p.restore()
     elif acc == "bandana":
-        x, y = hx - hr * .1, topy + hr * 1.8
-        d.poly([(x - 16, y), (x + 18, y + 2), (x + 2, y + 24)], col)
+        x, y = hx - hr * .08, topy + hr * 1.66
+        d.poly([(x - 17, y), (x + 19, y + 3), (x + 3, y + 25)], col)
+        d.circ(x + 3, y + 25, 3, col.darker(115))
+    elif acc == "crown":
+        x, y = hx - hr * .05, topy + hr * .30
+        d.poly([(x - hr * .48, y), (x - hr * .48, y - hr * .34), (x - hr * .24, y - hr * .12),
+                (x, y - hr * .42), (x + hr * .24, y - hr * .12), (x + hr * .48, y - hr * .34),
+                (x + hr * .48, y)], col if cfg.get("acc_color") else C("#f2c14e"))
+        d.circ(x, y - hr * .10, hr * .09, C("#e5484d"))
+        d.circ(x - hr * .48, y - hr * .38, hr * .07, col.lighter(115))
+        d.circ(x + hr * .48, y - hr * .38, hr * .07, col.lighter(115))
+    elif acc == "wizard_hat":
+        x, y = hx - hr * .05, topy + hr * .32
+        d.poly([(x - hr * .42, y), (x - hr * .10, y - hr * .78), (x + hr * .22, y - hr * .70),
+                (x + hr * .38, y)], col)
+        d.ell(x, y + hr * .02, hr * .66, hr * .15, col.darker(112))
+        for (sx, sy) in ((-0.16, -0.34), (0.10, -0.52), (0.22, -0.22)):
+            d.circ(x + hr * sx, y + hr * sy, hr * .06, C("#ffe9a8"))
+    elif acc == "scarf":
+        d.thick_line([(hx - hr * .55, topy + hr * 1.55), (hx - hr * .05, topy + hr * 1.78),
+                      (hx + hr * .42, topy + hr * 1.68)], col, 11)
+        tx, ty = hx + hr * .30, topy + hr * 1.72
+        d.poly([(tx - hr * .14, ty), (tx + hr * .14, ty + 2), (tx + hr * .20, ty + hr * .72),
+                (tx - hr * .08, ty + hr * .72)], col)
+        d.thick_line([(tx - hr * .02, ty + hr * .52), (tx + hr * .17, ty + hr * .54)],
+                     col.lighter(125), 4)
+    elif acc == "headphones":
+        pts = []
+        for i in range(9):
+            a = math.pi * (i / 8)
+            pts.append((hx - hr * .62 + math.cos(a) * hr * .62, topy + hr * .30 - math.sin(a) * hr * .78))
+        d.thick_line(pts, col.darker(112), 6)
+        d.ell(hx - hr * .58, topy + hr * .42, hr * .20, hr * .30, col)   # far cup
+        d.ell(hx + hr * .28, topy + hr * .42, hr * .24, hr * .34, col)   # near cup over the ear
+        d.ell(hx + hr * .28, topy + hr * .42, hr * .13, hr * .20, col.darker(118))
     elif acc == "glasses":
+        # side view = ONE lens over the visible eye, temple arm running
+        # back toward the ear (no phantom second ring floating by the nose)
         ex, ey = hx + hr * .42, topy + hr * .72
-        d.p.setBrush(Qt.BrushStyle.NoBrush); d.pen(C("#3a3330"), 2.2)
-        d.p.drawEllipse(QPointF(ex, ey), 11, 11)
-        d.p.drawEllipse(QPointF(ex + 22, ey), 11, 11)
-        d.thick_line([(ex + 11, ey - 2), (ex + 11, ey - 2)], C("#3a3330"), 2)
+        r = hr * .34
+        d.p.setBrush(Qt.BrushStyle.NoBrush); d.pen(C("#3a3330"), 2.4)
+        d.p.drawEllipse(QPointF(ex, ey), r, r)
+        d.thick_line([(ex - r, ey - hr * .06), (hx - hr * .62, ey - hr * .20)], C("#3a3330"), 2.2)
+        d.thick_line([(ex + r * .85, ey + hr * .02), (ex + r * 1.25, ey + hr * .10)], C("#3a3330"), 2.0)
 
 
 # ================================================================ round pets
@@ -612,14 +823,19 @@ def _draw_round(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
         _fluff_edge(d, cx, cy, r * 2.1, r * 1.7, fur.lighter(107), sleeping)
     hx, hy = cx + r * .62, cy - r * .28 + head_drop * .5
     hr = r * .62 * head_mul
+    # ears/head-pattern are drawn in head-local coords — translate first
+    # (previously they were drawn at the canvas origin: round pets had a
+    # stray ear-blob in the top-left corner and no ears on their heads)
+    d.p.save(); d.p.translate(hx, hy)
     _ear(d, "round" if breed["family"] != "chinchilla" else "big", hr, fur, belly, dark,
          pat_col, t, state, breed, far=True)
     if breed["family"] == "panda":
-        d.circ(hx - hr * .7, hy - hr * .72, hr * .34, C("#35302c"))
-    d.ell(hx, hy, hr, hr * .9, fur)
+        d.circ(-hr * .7, -hr * .72, hr * .34, C("#35302c"))
+    d.ell(0, 0, hr, hr * .9, fur)
     _head_pattern(d, breed, pattern, pat_col, hr, belly)
     _ear(d, "round" if breed["family"] != "chinchilla" else "big", hr, fur, belly, dark,
          pat_col, t, state, breed)
+    d.p.restore()
     if breed["family"] == "hamster" and state == "eat":
         bulge = 6 + abs(math.sin(t * 7)) * 4
         d.ell(hx + hr * .55, hy + hr * .42, bulge + 7, bulge * .7, fur.lighter(105))
@@ -632,9 +848,8 @@ def _draw_round(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     elif happy or state == "petted":
         d.thick_line([(ex - er, ey + 2), (ex, ey - er * .8), (ex + er, ey + 2)], dark, 2.4)
     else:
-        lx, ly = cfg.get("_look", (0, 0))
-        d.circ(ex, ey, er, eye_c); d.circ(ex + lx * 2, ey + ly * 2, er * .5, C("#17110d"))
-        d.circ(ex + lx * 2 + 2, ey + ly * 2 - 2, er * .28, C("#ffffff"))
+        _glossy_eye(d, ex, ey, er * (1.35 if state == "picked" else 1.0), eye_c,
+                    cfg.get("_look", (0, 0)))
     mz = hx + hr * .85
     eating = state == "eat"
     d.ell(mz, hy + hr * .28, hr * .24, hr * .15, belly)
@@ -649,7 +864,11 @@ def _draw_round(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     if fam["snout"] == "cat" or breed["family"] in ("mouse", "rat"):
         for dy in (-3, 0, 3):
             d.thick_line([(mz + 4, hy + hr * .3 + dy), (mz + 20, hy + hr * .22 + dy * 2)], dark, 1.1)
-    _accessory(d, cfg, hx, hy - hr * .8, hr, fur)
+    if happy or state == "petted":
+        d.soft_ell(hx + hr * .55, hy + hr * .22, hr * .2, hr * .11, QColor(245, 163, 184, 190))
+    if cfg.get("_focus_prop"):
+        _draw_focus_prop(d, cfg["_focus_prop"], hx, hy, hr, gy)
+    _accessory(d, cfg, hx, hy - hr * .8, hr, fur, t, state)
 
 
 # ================================================================ birds
@@ -688,8 +907,7 @@ def _draw_bird(d, breed, fam, fur, belly, dark, light, eye_c, state, t, phase,
         d.ell(hx, hy, hr * .95, hr * .9, fur)
         d.ell(hx + 2, hy + 2, hr * .72, hr * .62, belly)
         for dx in (-hr * .3, hr * .34):
-            d.circ(hx + dx, hy - 2, 7 * eye_mul, eye_c)
-            d.circ(hx + dx + 2, hy - 4, 2.6, C("#ffffff"))
+            _glossy_eye(d, hx + dx, hy - 2, 7 * eye_mul, eye_c)
         d.poly([(hx - 4, hy + 6), (hx + 6, hy + 6), (hx + 1, hy + 13)], C("#d9963c"))
     else:
         d.ell(hx, hy, hr, hr * .92, fur)
@@ -700,19 +918,19 @@ def _draw_bird(d, breed, fam, fur, belly, dark, light, eye_c, state, t, phase,
         elif happy or state == "petted":
             d.thick_line([(ex - er, ey + 2), (ex, ey - er * .8), (ex + er, ey + 2)], dark, 2.2)
         else:
-            lx, ly = cfg.get("_look", (0, 0))
-            d.circ(ex, ey, er, eye_c); d.circ(ex + lx*2, ey+ly*2, er*.52, C("#17110d"))
-            d.circ(ex + lx*2 + 2, ey + ly*2 - 2, er * .3, C("#ffffff"))
+            _glossy_eye(d, ex, ey, er, eye_c, cfg.get("_look", (0, 0)))
         _beak(d, breed, hx + hr * .8, hy + hr * .18, hr, chirp, t, state)
         if cfg.get("style") == "kawaii" or happy:
-            d.ell(hx + hr * .62, hy + hr * .32, hr * .2, hr * .11, C("#f5a3b8"))
+            d.soft_ell(hx + hr * .62, hy + hr * .32, hr * .2, hr * .11, QColor(245, 163, 184, 200))
     if breed["id"] == "cockatiel":
         for i, dx in enumerate((-4, 3, 10)):
             d.thick_line([(hx + dx - 6, hy - hr * .8), (hx + dx - 9, hy - hr * 1.45)], fur.darker(112), 5)
         d.circ(hx + hr * .55, hy + hr * .25, 6, C("#f2873d"))
     elif breed["family"] == "parrot" and breed["id"] == "parrot":
         d.ell(hx - hr * .2, hy - hr * .75, 12, 8, belly, rot=-20)
-    _accessory(d, cfg, hx, hy - hr * .7, hr, fur)
+    if cfg.get("_focus_prop"):
+        _draw_focus_prop(d, cfg["_focus_prop"], hx - hr * .5, hy + hr * 1.1, hr, gy)
+    _accessory(d, cfg, hx, hy - hr * .7, hr, fur, t, state)
 
 
 def _beak(d, breed, x, y, hr, chirp, t, state):
@@ -730,8 +948,9 @@ def _beak(d, breed, x, y, hr, chirp, t, state):
 
 def _draw_penguin(d, breed, fur, belly, dark, eye_c, state, t, phase, head_mul, eye_mul, y_off, blink, cfg):
     cx, gy = 140, GROUND_Y + y_off
+    sleeping = state == "sleep"
     waddle = math.sin(phase) * (7 if state in ("walk", "run") else 2)
-    by = gy - 52
+    by = gy - 52 + (13 if sleeping else 0)  # asleep penguins slump, they don't stand at attention
     d.p.save(); d.p.translate(cx, gy); d.p.rotate(waddle); d.p.translate(-cx, -gy)
     d.ell(cx, by, 34, 50, fur)
     d.ell(cx + 8, by + 14, 22, 34, belly)
@@ -745,21 +964,30 @@ def _draw_penguin(d, breed, fur, belly, dark, eye_c, state, t, phase, head_mul, 
     for ox in (-12, 12):
         lift = max(0, math.sin(phase + (0 if ox < 0 else math.pi))) * 5 if state in ("walk", "run") else 0
         d.ell(cx + ox, gy - 2 - lift, 11, 5, C("#f2a03d"))
-    hx, hy = cx + 12, by - 46
+    hx, hy = cx + 12, by - 46 + (9 if sleeping else 0)
     hr = 24 * head_mul
     d.ell(hx, hy, hr, hr * .92, fur)
     ex, ey = hx + hr * .28, hy - hr * .1
     if blink or state == "sleep":
         d.thick_line([(ex-5, ey), (ex+5, ey)], dark, 2.2)
+    elif state == "petted":
+        d.thick_line([(ex-5, ey+2), (ex, ey-4), (ex+5, ey+2)], dark, 2.2)
     else:
-        d.circ(ex, ey, 5 * eye_mul, eye_c); d.circ(ex+2, ey-2, 2, C("#ffffff"))
+        _glossy_eye(d, ex, ey, 5 * eye_mul, eye_c, cfg.get("_look", (0, 0)))
     _beak(d, breed, hx + hr * .75, hy + hr * .25, hr, state == "special", t, state)
+    _accessory(d, cfg, hx, hy - hr * .7, hr, fur, t, state)
     d.p.restore()
 
 
 def render_pixmap(breed, cfg, state="idle", t=0.0, facing=1, w=CANVAS_W, h=CANVAS_H, look=(0,0), blink=False, happy=False):
-    pm = QPixmap(w, h); pm.fill(Qt.GlobalColor.transparent)
+    """Render the full pet scaled into a w×h pixmap (device pixels).
+
+    The painter is scaled to the requested size — without this, small
+    pixmaps (tray icon, pixel style, thumbnails) showed a cropped zoom
+    of the canvas corner instead of the whole animal."""
+    pm = QPixmap(w, h); pm.fill(Qt.GlobalColor.transparent); pm.setDevicePixelRatio(1.0)
     p = QPainter(pm); p.setRenderHint(QPainter.RenderHint.Antialiasing)
     cfg2 = dict(cfg); cfg2["_look"] = look
+    p.scale(w / CANVAS_W, h / CANVAS_H)
     draw_pet(p, breed, cfg2, state=state, t=t, facing=facing, blink=blink, happy=happy)
     p.end(); return pm

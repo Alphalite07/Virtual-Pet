@@ -1,0 +1,15 @@
+{
+  "id": "pixel_slime",
+  "name": "Pixel Slime",
+  "frame_w": 32,
+  "frame_h": 32,
+  "fps": 6,
+  "anchor": [0.5, 0.95],
+  "flip_horizontal": false,
+  "states": {
+    "idle":  {"file": "slime.png", "col": 0, "row": 0, "frames": 1},
+    "walk":  {"file": "slime.png", "col": 1, "row": 0, "frames": 2},
+    "sleep": {"file": "slime.png", "col": 3, "row": 0, "frames": 1},
+    "happy": {"file": "slime.png", "col": 4, "row": 0, "frames": 1}
+  }
+}
