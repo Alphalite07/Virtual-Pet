@@ -10,8 +10,9 @@ all parameterised by breed + user customisation.
 from __future__ import annotations
 import math, random
 from PyQt6.QtCore import Qt, QPointF, QRectF
-from PyQt6.QtGui import QColor, QPainter, QPen, QBrush, QPixmap
+from PyQt6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPixmap
 from .data import FAMILIES
+from .motion import jump_pose
 
 CANVAS_W, CANVAS_H, GROUND_Y = 280, 220, 188
 _LENGTHS = {"dachshund": 1.5, "corgi": 0.9, "ferret": 1.5, "otter": 1.4, "mouse": 1.45,
@@ -128,7 +129,21 @@ def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=
         head_drop = 22  # grazing
     elif state == "sit": leg_mode = "sit"; head_drop = -4
     elif state == "stretch": body_rot = -7; leg_mode = "stretch"
-    elif state in ("jump",) or (state == "play" and breed["family"] == "rabbit"):
+    elif state == "yawn_stretch":
+        body_rot = -6; leg_mode = "stretch"; head_drop = -3
+    elif state == "sneeze":
+        st_t = cfg.get("_state_t", t)
+        head_tilt = -11 * math.sin(min(1.0, st_t * 2.4) * math.pi)
+        head_drop = 6 * math.sin(min(1.0, st_t * 2.4) * math.pi)
+    elif state == "ruffle":
+        body_rot = math.sin(t * 26) * 2.5
+    elif state == "jump":
+        if "_state_t" in cfg:
+            y_off -= jump_pose(cfg["_state_t"])[0]
+        else:
+            y_off -= abs(math.sin(t * 5.5)) * 20
+        leg_mode = "tucked"
+    elif state == "play" and breed["family"] == "rabbit":
         y_off -= abs(math.sin(t * 5.5)) * 20; leg_mode = "tucked"
     elif state == "play": y_off -= abs(math.sin(t * 4.2)) * 7
     elif state == "picked": leg_mode = "dangle"; body_rot = math.sin(t * 3) * 4
@@ -145,13 +160,17 @@ def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=
         y_off -= abs(math.sin(t * 7)) * 9
     elif state == "trick_backflip":
         y_off -= abs(math.sin(t * 3.4)) * 26; leg_mode = "tucked"
+    if "_head_tilt" in cfg and state in ("idle", "look_cursor", "focus_buddy", "sit"):
+        head_tilt = cfg["_head_tilt"]  # spring-smoothed cursor tracking
     if cfg.get("_excited"): y_off -= abs(math.sin(t * 6)) * 4
 
     # ---- squash & stretch ---------------------------------------------------
     # Volume-preserving: sx = 1/sqrt(sy).  Jumps/binkies stretch while
     # airborne and squash on landing; a boop (petted) squashes briefly.
     sy = 1.0
-    if state == "jump" or (state == "play" and breed["family"] == "rabbit"):
+    if state == "jump" and "_state_t" in cfg:
+        sy = jump_pose(cfg["_state_t"])[1]  # anticipation/stretch/landing curve
+    elif state == "jump" or (state == "play" and breed["family"] == "rabbit"):
         air = abs(math.sin(t * 5.5))
         sy = 1.0 + 0.13 * air - 0.11 * max(0.0, 1.0 - air * 3.0)
     elif state == "petted":
@@ -185,9 +204,21 @@ def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=
         painter.translate(140, GROUND_Y); painter.scale(sx, sy); painter.translate(-140, -GROUND_Y)
     # full-body trick rotations pivot around the torso centre
     if state == "trick_roll":
-        painter.translate(140, 118); painter.rotate((t * 170) % 360); painter.translate(-140, -118)
+        painter.translate(140, 118); painter.scale(0.86, 0.86); painter.rotate((t * 170) % 360); painter.translate(-140, -118)
     elif state == "trick_backflip":
-        painter.translate(140, 118); painter.rotate(-((t * 215) % 360)); painter.translate(-140, -118)
+        painter.translate(140, 118); painter.scale(0.86, 0.86); painter.rotate(-((t * 215) % 360)); painter.translate(-140, -118)
+    elif state == "chase_tail":
+        painter.translate(140, 118); painter.scale(0.86, 0.86); painter.rotate((t * 150) % 360); painter.translate(-140, -118)
+    # spring-driven drag pendulum tilt (set by PetWindow's drag spring)
+    if cfg.get("_drag_tilt"):
+        painter.translate(140, GROUND_Y - 30); painter.rotate(cfg["_drag_tilt"])
+        painter.translate(-140, -(GROUND_Y - 30))
+    # zoomies speed lines trailing behind the body
+    if state == "zoomies":
+        d.p.setPen(QPen(QColor(255, 255, 255, 150), 2.5))
+        for i, yy in enumerate((GROUND_Y - 78, GROUND_Y - 58, GROUND_Y - 38)):
+            off = (t * 320 + i * 47) % 34
+            d.p.drawLine(QPointF(30 + off, yy), QPointF(64 + off, yy))
 
     body_kind = fam["body"]
     if body_kind == "bird":
@@ -251,6 +282,7 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     # the root instead of moving as one rigid sine.  Sleeping tails settle.
     wag = math.sin(t * wag_speed) * wag_amp + math.sin(t * wag_speed - 1.15) * wag_amp * 0.35
     if sleeping: wag *= 0.25
+    wag += cfg.get("_tail_spring", 0.0)
     rx, ry = cx - body_w / 2, body_cy - 4  # tail root
 
     leg_w = max(11.0, body_h * 0.19)
@@ -274,6 +306,12 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     d.soft_ell(cx - body_w * .16, top + body_h * .20, body_w * .28, body_h * .15,
                QColor(255, 255, 255, 26))
     p.restore()
+    # rim-light along the sunlit top edge of the body silhouette
+    rim_pts = []
+    for i in range(13):
+        a = math.radians(195 + i * 12.5)
+        rim_pts.append((cx + math.cos(a) * (body_w / 2 - 3), body_cy + math.sin(a) * (body_h / 2 * breathe - 3)))
+    d.thick_line(rim_pts, QColor(255, 255, 255, 64), 3.0)
     if breed["family"] == "sheep" or fluffy:
         _fluff_edge(d, cx, body_cy, body_w, body_h, C(cfg.get("fur", breed["fur"])).lighter(108), sleeping)
     if breed["family"] == "hedgehog":
@@ -316,7 +354,8 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
             my = hy - hr * .55 + i * hr * .42
             d.poly([(mx - 9, my - 8), (mx + 4, my + 6), (mx - 4, my + 18)], fur.darker(165))
     p.save(); p.translate(hx, hy); p.rotate(head_tilt)
-    _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=True, ear_back=ear_back)
+    _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=True, ear_back=ear_back,
+         lag_override=cfg.get("_ear_lag"))
     # fluffy breeds get a scalloped halo *behind* the head outline
     if fluffy or breed["family"] in ("persian", "samoyed", "pomeranian", "poodle"):
         for a_deg in range(-160, 140, 30):
@@ -324,8 +363,15 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
             d.circ(math.cos(ang) * hr * .98, math.sin(ang) * hr * .82, hr * .20, fur.lighter(104))
     # head shape
     d.ell(0, 0, hr * hlen, hr * .88, fur)
+    # soft top-light + cheek/head tufts for a sculpted (not plain-ellipse) read
+    d.soft_ell(-hr * .28, -hr * .42, hr * .42, hr * .24, QColor(255, 255, 255, 30))
+    if breed["family"] in ("cat", "dog", "fox", "wolf") or fluffy:
+        d.poly([(-hr * .80, hr * .05), (-hr * 1.16, hr * .30), (-hr * .78, hr * .40)], fur)
+        for tx in (-6, 0, 6):
+            d.poly([(tx - 3, -hr * .82), (tx, -hr * 1.04), (tx + 3, -hr * .82)], fur.darker(108))
     _head_pattern(d, breed, pattern, pat_col, hr, belly)
-    _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False, ear_back=ear_back)
+    _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False, ear_back=ear_back,
+         lag_override=cfg.get("_ear_lag"))
     if breed["family"] == "monkey":
         d.ell(hr * .12, 2, hr * .62, hr * .55, C("#ecd3ac"))  # tan face
     _face(d, breed, fam, hr, hlen, eye_c, dark, belly, state, t, blink, happy,
@@ -360,6 +406,12 @@ def _legs(d, cx, body_w, gy, leg_len, base, light, phase, moving, leg_mode, t, s
             d.ell(x + 12, gy - leg_len * .30, 21, 13, col, rot=-14)
             d.ell(x + 24, gy - 3, 10, 5, col)
             continue
+        if state == "scratch" and near and ox < 0:
+            # hind leg kicks up behind the ear, happily rapid
+            fy = hip_y - leg_len * .55 + math.sin(t * 13) * 5
+            d.thick_line([(x, hip_y + 6), (x + 16, hip_y - leg_len * .2), (x + 30, fy)], col, leg_w * .85)
+            d.ell(x + 32, fy, 8, 5, col)
+            continue
         swing = math.sin(phase + ph) * (14 if state in ("run", "chase_toy") else 9) if moving else 0
         lift = max(0.0, math.sin(phase + ph)) * (10 if moving else 0)
         if state == "groom" and near and ox > 0:
@@ -377,6 +429,8 @@ def _legs(d, cx, body_w, gy, leg_len, base, light, phase, moving, leg_mode, t, s
         foot_x, foot_y = x + swing, gy - lift
         d.thick_line([(x, hip_y - 16), (foot_x, foot_y - 5)], col, leg_w)
         d.ell(foot_x + 4, foot_y - 3, 11, 5, col)  # paw/foot
+        if near and (leg_mode in ("sit", "dangle") or state == "trick_roll"):
+            d.soft_ell(foot_x + 7, foot_y - 4, 4.5, 3.2, C("#f2a3b8"))  # toe bean pad
 
 
 def _tail(d, breed, tail_type, rx, ry, wag, t, fur, belly, dark, pat_col, state):
@@ -468,7 +522,7 @@ def _spikes(d, cx, top, bw):
         d.poly([(x - 8, top + 26), (x, top - 4), (x + 8, top + 26)], col)
 
 
-def _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False, ear_back=0.0):
+def _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False, ear_back=0.0, lag_override=None):
     p = d.p
     ox = -hr * .28 if far else hr * .12
     ex, ey = ox, -hr * .78
@@ -481,6 +535,8 @@ def _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False,
     # floppy-ear follow-through: ears lag the gait bob by a beat
     _moving = state in ("walk", "run", "chase_toy", "chase_pet", "follow_cursor", "jump", "play")
     ear_lag = math.sin(t * 6.0 - 1.0) * 6 if _moving else math.sin(t * 2.2 - 0.7) * 1.6
+    if lag_override is not None:
+        ear_lag = lag_override  # spring-driven value from PetWindow
     if breed["family"] == "elephant" and not far:
         d.ell(-hr * .32, hr * .22, hr * .58, hr * .72, fur.darker(108), rot=8 + math.sin(t*2)*3)
         d.ell(-hr * .26, hr * .24, hr * .36, hr * .48, C("#c9a9a4"), rot=8)
@@ -571,7 +627,7 @@ def _face(d, breed, fam, hr, hlen, eye_c, dark, belly, state, t, blink, happy, c
     ex, ey = hr * .42, -hr * .08
     er = 6.2 * eye_mul
     closed = blink or state == "sleep"
-    happy_eyes = happy or state == "petted"
+    happy_eyes = happy or state == "petted" or state == "yawn_stretch"
     surprised = state == "picked"
     if surprised: er *= 1.45
     if breed["family"] == "owl":
@@ -590,6 +646,11 @@ def _face(d, breed, fam, hr, hlen, eye_c, dark, belly, state, t, blink, happy, c
         _glossy_eye(d, ex, ey, er, eye_c, (lx, ly))
         if cfg.get("gender") == "Female":
             d.thick_line([(ex + er * .5, ey - er * .7), (ex + er * 1.1, ey - er * 1.2)], dark, 1.8)
+        if happy_eyes or surprised:
+            # soft tinted brow arc above the eye
+            brow = dark.lighter(135)
+            d.thick_line([(ex - er * .95, ey - er * 1.35), (ex, ey - er * 1.75),
+                          (ex + er * .95, ey - er * 1.30)], brow, 2.0)
         if cfg.get("_sleepy") and fur is not None:
             # drowsy half-lid drooping over the top of the eye
             from PyQt6.QtGui import QPainterPath
@@ -643,7 +704,14 @@ def _mouth(d, breed, fam, hr, hlen, state, t, happy):
     nose_col = C("#e58aa0") if sn in ("cat", "round") else C("#2e2320")
     if sn == "cat":
         d.poly([(mz - 4, my - 5), (mz + 5, my - 2), (mz - 3, my + 3)], nose_col)
-        if state == "picked":
+        if state == "yawn_stretch":
+            d.ell(mz - 2, my + 10, 6, 8, C("#7a2e35"))
+            d.ell(mz - 2, my + 13, 4, 3, C("#f28aa0"))
+        elif happy and state != "picked":
+            p.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+            p.setPen(QColor(dark_nose()))
+            p.drawText(QPointF(mz - 8, my + 13), ":3")
+        elif state == "picked":
             d.ell(mz - 2, my + 9, 4.5, 5.5, C("#7a2e35"))  # small surprised "o"
         else:
             d.thick_line([(mz - 3, my + 3), (mz - 3, my + 7), (mz - 10, my + 9)], dark_nose(), 1.8)
@@ -653,7 +721,10 @@ def _mouth(d, breed, fam, hr, hlen, state, t, happy):
         return
     d.ell(mz, my - 2, hr * .26, hr * .17, belly_col(breed))
     d.ell(mz + hr * .12, my - 4, 6, 4.5, nose_col)
-    if state == "picked":
+    if state == "yawn_stretch":
+        d.ell(mz, my + 9, 9, 11, C("#7a2e35"))   # wide yawn
+        d.ell(mz, my + 14, 6, 4, C("#f28aa0"))
+    elif state == "picked":
         d.ell(mz, my + 9, 5, 6.5, C("#7a2e35"))  # surprised little "o"
     elif eating:
         open_ = (math.sin(t * 8) * .5 + .5) * 6
@@ -720,6 +791,7 @@ def _accessory(d, cfg, hx, topy, hr, fur, t=0.0, state="idle"):
     col = C(cfg.get("acc_color", "#d95f5f"))
     lazy = state in ("walk", "run", "chase_toy", "jump", "play", "picked", "petted")
     lag = math.sin(t * 7.0 - 1.0) * 5 if lazy else math.sin(t * 2.2 - 0.8) * 1.5
+    lag += cfg.get("_acc_bounce", 0.0)  # spring-driven accessory bounce
     if acc == "collar":
         # band hugging the bottom of the head/neck, tag at the throat
         d.thick_line([(hx - hr * .52, topy + hr * 1.58), (hx - hr * .1, topy + hr * 1.78),
@@ -828,13 +900,13 @@ def _draw_round(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     # stray ear-blob in the top-left corner and no ears on their heads)
     d.p.save(); d.p.translate(hx, hy)
     _ear(d, "round" if breed["family"] != "chinchilla" else "big", hr, fur, belly, dark,
-         pat_col, t, state, breed, far=True)
+         pat_col, t, state, breed, far=True, lag_override=cfg.get("_ear_lag"))
     if breed["family"] == "panda":
         d.circ(-hr * .7, -hr * .72, hr * .34, C("#35302c"))
     d.ell(0, 0, hr, hr * .9, fur)
     _head_pattern(d, breed, pattern, pat_col, hr, belly)
     _ear(d, "round" if breed["family"] != "chinchilla" else "big", hr, fur, belly, dark,
-         pat_col, t, state, breed)
+         pat_col, t, state, breed, lag_override=cfg.get("_ear_lag"))
     d.p.restore()
     if breed["family"] == "hamster" and state == "eat":
         bulge = 6 + abs(math.sin(t * 7)) * 4

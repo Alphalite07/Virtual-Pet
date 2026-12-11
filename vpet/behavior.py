@@ -15,7 +15,8 @@ STATES = ["idle", "walk", "run", "sit", "sleep", "wake", "stretch", "jump",
           "chase_pet", "follow_cursor", "look_cursor", "petted", "annoyed",
           "special", "picked", "brushed", "bathed",
           "perch_walk", "perch_sleep", "laser_chase", "laser_crouch",
-          "focus_buddy", "trick_roll", "trick_backflip", "zoomies", "gift_bring"]
+          "focus_buddy", "trick_roll", "trick_backflip", "zoomies", "gift_bring",
+          "yawn_stretch", "sneeze", "chase_tail", "ruffle"]
 
 _DUR = {"idle": (3, 7), "walk": (2.5, 6), "run": (2, 4), "sit": (3, 6),
         "sleep": (14, 26), "stretch": (1.6, 2.2), "jump": (0.7, 1.1),
@@ -27,7 +28,9 @@ _DUR = {"idle": (3, 7), "walk": (2.5, 6), "run": (2, 4), "sit": (3, 6),
         "perch_walk": (4, 9), "perch_sleep": (10, 20),
         "laser_chase": (2, 4), "laser_crouch": (1.0, 1.8),
         "focus_buddy": (30, 60), "trick_roll": (1.6, 2.2), "trick_backflip": (1.2, 1.8),
-        "zoomies": (2.5, 4), "gift_bring": (4, 7)}
+        "zoomies": (2.5, 4), "gift_bring": (4, 7),
+        "yawn_stretch": (2.2, 3.2), "sneeze": (0.9, 1.2),
+        "chase_tail": (2.0, 3.0), "ruffle": (1.4, 2.0)}
 
 class PetBrain:
     def __init__(self, breed, personality="playful", rng=None, stats=None):
@@ -182,6 +185,8 @@ class PetBrain:
             "jump": 0.8 * self.eff("play"),
             "groom": 1.0 + (1.2 if s["cleanliness"] < 45 else 0.0),
             "scratch": 0.55,
+            "yawn_stretch": 1.3 if s["sleepiness"] > 35 else 0.3,
+            "sneeze": 0.3,
             "special": 1.5 * (0.6 + self.eff("play")),
             "play": 1.6 * self.eff("play") * (1.3 if s["happiness"] > 65 else 0.8),
         }
@@ -215,6 +220,12 @@ class PetBrain:
             return self.state
         choices = list(w.keys()); weights = [max(w[c], .01) for c in choices]
         nxt = r.choices(choices, weights=weights)[0]
+        if nxt == "special":
+            # species flair takes over some "special" beats
+            if self.family["label"] == "Dog" and r.random() < .5:
+                nxt = "chase_tail"
+            elif self.family.get("fly") and r.random() < .5:
+                nxt = "ruffle"
         self.set_state(nxt)
         return self.state
 

@@ -2,6 +2,8 @@
 
 ![VPet showcase](docs/showcase.png)
 
+![VPet animation & sprite showcase](docs/animation_showcase.png)
+
 Pick almost any animal, name it, customise it — then watch it roam your
 desktop: eating, sleeping, playing, perching on your windows, chasing a
 laser pointer, keeping you company during focus sessions, and growing
@@ -20,9 +22,11 @@ python main.py
 ```
 
 On first run **Mochi the Corgi** spawns at the bottom-right of your
-screen. Right-click any pet to interact; use the tray icon (bottom-right
-of the taskbar) to manage all pets. Everything persists between runs
-(`%APPDATA%\VPet\VPet\pets.json` on Windows).
+screen. Hover a pet for its mini-HUD (stats + one-click actions), click
+the tray icon to open the **Companion Hub** — chat with your pets
+(*“feed Mochi”*, *“start 25m focus”*, *“summon a fox”*), manage pets,
+focus sessions, journal and settings from one window. Everything
+persists between runs (`%APPDATA%\VPet\VPet\pets.json` on Windows).
 
 ## Controls
 
@@ -50,6 +54,50 @@ Pets also live autonomously: hunger, thirst, energy, happiness,
 affection, cleanliness and sleepiness decay over time, and each pet
 decides what to do — search for food, nap (sometimes on a window),
 groom, play, chase a companion, follow your cursor when curious…
+
+Speech happens in dedicated springy **speech bubbles** that track the
+pet and flip at screen edges, and notifications arrive as sleek corner
+**toasts** — there are no modal popup dialogs anywhere.
+
+## Companion Hub (Snow / Midnight design system)
+
+Click the tray icon (or a pet's HUD **Talk** button) for the unified
+**Companion Hub**, styled in the Snow Cozy (light) / Midnight Studio
+(dark) design system — `#F9FAF9`/`#111315` canvases, charcoal text,
+hairline borders, sage-green accents:
+
+1. **💬 Companion** — live animated preview of your active pet, mood &
+   bond status, quick-action cards, and a chat/command bar. Type
+   natural commands offline: *“feed Mochi”*, *“start 25m focus”*,
+   *“do a backflip”*, *“nap on my window”*, *“turn on laser”*,
+   *“how are you?”*, *“summon a fox”*. Free-form chat can optionally
+   use your own OpenAI-compatible/Ollama endpoint (Settings, off by
+   default; commands always run locally).
+2. **🐾 My Pets & Adopt** — visual card gallery with search, category
+   filter pills, and spawn/edit/call/release per pet.
+3. **🍅 Focus Studio** — presets, custom timer, pause/stop, session
+   streaks (see below).
+4. **📖 Journal & Wardrobe** — bond progress, unlocked tricks &
+   keepsakes, bonus accessories, milestone timeline.
+5. **🎨 Packs & Settings** — sprite-pack gallery with previews, volume
+   slider, perching/theme/startup toggles, AI endpoint settings.
+
+Hovering (250 ms) or clicking a pet reveals its **mini-HUD**: name +
+mood badge + Bond pill, Hunger/Energy/Happiness/Affection bars, and
+one-click Feed · Play · Laser · Tricks · Talk · Journal · Edit actions.
+
+## Animation, springs & particles
+
+Pets run on a real-dt 60 FPS-class tick (relaxing to ~24 FPS when
+peacefully idle/asleep) driven by damped-harmonic springs: drag
+pendulum tilt with trailing ears/tail/accessories, anticipation →
+stretch → tuck → landing-squash jumps, and spring-smoothed curious
+cursor head-tilts (12–18°). Micro-behaviors include big yawns, ear
+scratches, sneezes with dust puffs, zoomies with speed lines and
+footstep dust, deep-sleep breathing with drifting Zzz/dream bubbles,
+cats kneading, dogs chasing their tails, and birds ruffling. A capped
+particle layer adds hearts/notes, crumbs, soap bubbles, confetti on
+level-ups, and `!`/`?` pops when startled.
 
 ## The Pet Creator
 
@@ -82,7 +130,7 @@ Tray → 🍅 Focus companion: 15/25/45-minute presets, custom minutes,
 optional 5-minute break, and a draggable focus pill. During a session
 pets settle calmly (`focus_buddy` — tiny glasses prop: steaming mug or
 open book), sounds hush, and needs decay slowly. Completion brings a
-soft chime, hearts, bond XP and a tray notification.
+soft chime, hearts/confetti, bond XP and a corner toast.
 
 ## Window perching & laser (Windows)
 
@@ -115,8 +163,11 @@ Drop-in art without touching code. Create `asset/packs/<id>/pack.json`
 }
 ```
 
-See `asset/packs/pixel_slime/` for a working example. Pick the pack in
-the Pet Creator under **Custom Sprite Pack**. Missing states fall back
+Four curated packs ship in `asset/packs/` — **chibi_corgi**,
+**chibi_calico**, **chibi_fox** (48×36, 8 states incl. picked/focus)
+and **pixel_slime** (32×32 bounce/blink/sleep/happy/eat) — also
+showcased in the Hub's Packs gallery. Pick any pack in the Pet Creator
+under **Custom Sprite Pack**. Missing states fall back
 (walk/run → walk frames, others → idle, finally to the procedural
 renderer); malformed packs are skipped with a logged warning.
 
@@ -152,10 +203,15 @@ vpet/
   focus.py            Pomodoro timer core + Focus Pill HUD
   progression.py      bond XP/unlocks/milestones + Pet Journal dialog
   sprites.py          custom sprite-pack loader/renderer
-  theme.py            cozy light/dark QSS theme
+  theme.py            Snow/Midnight design system (QSS)
+  hub.py              Companion Hub window + offline chat command parser
+  bubbles.py          tracking speech bubbles + toast notifications
+  pet_hud.py          floating mini-HUD (stats + quick actions)
+  motion.py           spring-damper physics + jump-phase curves
+  particles.py        capped per-pet particle/VFX system
 scripts/build_exe.py  icon generator + PyInstaller driver
-asset/packs/          bundled custom sprite pack (pixel_slime)
-tests/                64 tests across all phases
+asset/packs/          4 bundled sprite packs (chibi_corgi/calico/fox, pixel_slime)
+tests/                79 tests across all phases & passes
 ```
 
 **Adding a breed** = one row in `BREEDS`. **Adding a species** = one
@@ -181,8 +237,10 @@ pip install -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-64 tests cover the breed library, brain determinism, persistence &
+79 tests cover the breed library, brain determinism, persistence &
 migration, multi-monitor clamping, ledge filtering/occlusion, toy
 physics, laser rising-edge, audio WAV validity, focus lifecycle, bond
-cooldowns/unlocks, sprite packs, frozen-path resolution, and a
+cooldowns/unlocks, sprite packs, frozen-path resolution, speech-bubble
+placement/toasts, mini-HUD behaviour, Companion Hub chat parsing,
+spring convergence, particle caps, micro-state bounds, and a
 cross-feature integration scenario.

@@ -132,9 +132,9 @@ def test_cross_feature_integration(app, tmp_path, monkeypatch):
 
     # theme toggling applies app-wide QSS
     mgr._toggle_theme(True)
-    assert "#2c2320" in app.styleSheet()
+    assert "#111315" in app.styleSheet()
     mgr._toggle_theme(False)
-    assert "#fff8ee" in app.styleSheet()
+    assert "#F9FAF9" in app.styleSheet()
 
     # pause roaming stops the pet timer; resume restarts it
     mgr._toggle_pause(True)

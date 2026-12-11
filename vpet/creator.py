@@ -79,14 +79,19 @@ def _card(title):
 
 
 class PetCreatorDialog(QDialog):
-    def __init__(self, parent=None, record=None, sprite_packs=None):
+    def __init__(self, parent=None, record=None, sprite_packs=None, initial_breed_id=None):
         self._sprite_packs = sprite_packs if sprite_packs is not None else discover_default_packs()
         super().__init__(parent)
         self.setWindowTitle("VPet — Pet Creator")
         self.setMinimumSize(900, 620)
         self.editing = record
         self.rng = random.Random()
-        breed0 = BREED_BY_ID[record["breed_id"]] if record else BREED_BY_ID["corgi"]
+        if record:
+            breed0 = BREED_BY_ID[record["breed_id"]]
+        elif initial_breed_id in BREED_BY_ID:
+            breed0 = BREED_BY_ID[initial_breed_id]
+        else:
+            breed0 = BREED_BY_ID["corgi"]
         cfg0 = dict(record.get("cfg", {})) if record else {}
 
         root = QHBoxLayout(self)

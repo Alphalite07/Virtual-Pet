@@ -13,7 +13,11 @@ from PyQt6.QtWidgets import QApplication, QMenu, QWidget
 
 from .data import BREED_BY_ID, FAMILIES, FOOD_ICONS, TOY_ICONS
 from .behavior import PetBrain
+from .bubbles import SpeechBubbleWindow
 from .ledges import is_occluded, nearest_ledge, rapid_move, usable_ledges
+from .motion import Spring1D, clamp_dt, tilt_from_velocity
+from .particles import ParticleSystem
+from .pet_hud import PetHUD
 from .progression import TRICKS, BondProgress
 from .renderer import CANVAS_W, CANVAS_H, draw_pet, render_pixmap
 from .sprites import draw_sprite_frame
@@ -139,6 +143,7 @@ class ItemWindow(QWidget):
         self.ledges_provider = None  # callable -> list[Ledge] for bounce surfaces
         self._done_notified = False
         self.body = ToyBody.at(self.xf + 32, self.yf + 32, vel[0], vel[1], kind)
+        self._last_step_t = None
         self._timer = QTimer(self); self._timer.timeout.connect(self._step)
         if not self.body.asleep:
             self._timer.start(TICK_MS)
@@ -185,7 +190,12 @@ class ItemWindow(QWidget):
         solids = []
         if self.ledges_provider is not None:
             solids = [lg.rect for lg in usable_ledges(self.ledges_provider(), _all_screen_bounds(), clearance=70)]
-        self.body.step(TICK_MS / 1000, floor_y=geo.bottom() + 1,
+        _now = time.monotonic()
+        _dt = clamp_dt(_now - self._last_step_t) if self._last_step_t else TICK_MS / 1000
+        self._last_step_t = _now
+        if _dt < 0.008:  # manual/tight-loop stepping: use the nominal step
+            _dt = TICK_MS / 1000
+        self.body.step(_dt, floor_y=geo.bottom() + 1,
                        left=geo.left(), right=geo.right() + 1, solids=solids)
         self.xf, self.yf = self.body.x - 32, self.body.y - 32
         self.vx, self.vy = self.body.vx, self.body.vy
@@ -243,6 +253,18 @@ class PetWindow(QWidget):
             else:
                 logger.warning("%s: save has no usable updated_at; skipping offline decay", record.get("name"))
         self.rng = random.Random()
+        self.particles = ParticleSystem(self.rng)
+        self._springs = {
+            "head": Spring1D(90, 0.65), "ear": Spring1D(70, 0.5),
+            "tail": Spring1D(60, 0.45), "acc": Spring1D(80, 0.4),
+            "tilt": Spring1D(110, 0.35),
+        }
+        self._drag_vx = 0.0; self._drag_vy = 0.0; self._last_move_t = 0.0
+        self._state_since = time.monotonic()
+        self._state_tracked = None
+        self._tick_prev_t = None
+        self._sneeze_puffed = False
+        self._zzz_at = 0.0; self._dream_at = 0.0; self._dust_at = 0.0; self._crumb_at = 0.0
         self.name = record.get("name") or self.breed["name"]
         self.bond = BondProgress(record.get("bond"))
         if not self.bond.milestones:
@@ -250,8 +272,10 @@ class PetWindow(QWidget):
         self._social_mode = None
         self._last_social = 0.0
         self.facing = 1
-        self.particles = []          # (kind, x, y, born)
-        self.bubble_text, self.bubble_until = "", 0
+        self._bubble = None          # SpeechBubbleWindow (bubbles.py), created lazily
+        self._hud = None             # PetHUD (pet_hud.py), created lazily
+        self._hud_hover_since = None
+        self._hud_leave_at = None
         self.target_item = None
         self.target_pet = None
         self.wander_target = None
@@ -281,7 +305,7 @@ class PetWindow(QWidget):
             self._xf = geo.right() - self.width() - 120 - self.rng.uniform(0, 200)
             self._yf = geo.bottom() - self.height() + 1
         self.normalize_position()
-        self._timer = QTimer(self); self._timer.timeout.connect(self._tick); self._timer.start(TICK_MS)
+        self._timer = QTimer(self); self._timer.timeout.connect(self._tick); self._timer.start(16)
         self._closed = False
 
     # ------------------------------------------------------------ geometry
@@ -311,6 +335,10 @@ class PetWindow(QWidget):
     def closeEvent(self, e):
         self._closed = True
         self._timer.stop()
+        for overlay in (self._bubble, self._hud):
+            if overlay is not None:
+                overlay.hide_now() if hasattr(overlay, "hide_now") else overlay.hide()
+                overlay.close(); overlay.deleteLater()
         super().closeEvent(e)
 
     def _screen_geo(self):
@@ -349,6 +377,7 @@ class PetWindow(QWidget):
         gained, up, unlocks = self.bond.gain(source)
         if up:
             self.hearts(6)
+            self.particles.confetti(16)
             self.say(f"⭐ Bond Lv {self.bond.level}! " +
                      ("Unlocked: " + ", ".join(unlocks) if unlocks else ""), 2.6)
             self.play_sound("excited")
@@ -393,20 +422,135 @@ class PetWindow(QWidget):
         build_journal_dialog(self.journal_snapshot(), self).exec()
 
     # ------------------------------------------------------------ effects
+    def head_global_rect(self):
+        from PyQt6.QtCore import QRectF
+        cx = self.center().x() + self.facing * self.width() * .18
+        return QRectF(cx - 36, self._yf + self.height() * .10, 72, 54)
+
     def say(self, text, dur=2.2):
-        self.bubble_text, self.bubble_until = text, time.monotonic() + dur
+        """Speech via the dedicated tracking bubble window (never clipped,
+        never stuck — its own timer drives expiry even while paused)."""
+        if SpeechBubbleWindow is None:
+            return
+        if self._bubble is None:
+            self._bubble = SpeechBubbleWindow()
+        dark = bool(self.manager.settings.get("theme_dark", False)) \
+            if self.manager is not None and hasattr(self.manager, "settings") else False
+        self._bubble.show_message(str(text), self.head_global_rect,
+                                  duration=dur, dark=dark,
+                                  bounds_provider=_all_screen_bounds)
+
+    # ------------------------------------------------------------ mini HUD
+    def _ensure_hud(self):
+        if self._hud is None:
+            self._hud = PetHUD()
+            self._hud.on_action = self._hud_action
+        return self._hud
+
+    def _mood_emoji(self):
+        s = self.brain.stats
+        st = self.brain.state
+        if st == "sleep" or s["sleepiness"] > 75: return "😴"
+        if s["hunger"] < 25: return "🍗"
+        if s["happiness"] > 75: return "😸"
+        if s["energy"] < 20: return "🥱"
+        return "😊"
+
+    def _show_hud(self):
+        hud = self._ensure_hud()
+        dark = bool(self.manager.settings.get("theme_dark", False)) \
+            if self.manager is not None and hasattr(self.manager, "settings") else False
+        laser_on = bool(self._laser_pos() is not None)
+        hud.refresh(self.name, self._mood_emoji(), self.bond.level,
+                    self.brain.stats, dark=dark, laser_on=laser_on)
+        a = self.head_global_rect()
+        hud.place_above((a.x() - 30, a.y() - 80, a.width() + 60, a.height() + 90),
+                        _all_screen_bounds())
+        if not hud.visible_now:
+            hud.show_animated()
+        self._hud_leave_at = None
+
+    def _hide_hud(self):
+        if self._hud is not None and self._hud.visible_now:
+            self._hud.hide_animated()
+        self._hud_leave_at = None
+
+    def _hud_action(self, key):
+        fam = FAMILIES[self.breed["family"]]
+        if key == "feed":
+            self._feed(fam["foods"][0], "food")
+        elif key == "play":
+            self._throw_toy(fam["toys"][0])
+        elif key == "laser":
+            if self.manager is not None and hasattr(self.manager, "toggle_laser"):
+                self.manager.toggle_laser(self._laser_pos() is None)
+        elif key == "tricks":
+            unlocked = sorted(self.bond.unlocked_tricks())
+            if unlocked:
+                self.perform_trick(self.rng.choice(unlocked))
+            else:
+                self.say("🔒 tricks unlock as our bond grows!", 2.0)
+        elif key == "talk":
+            if self.manager is not None and hasattr(self.manager, "open_hub"):
+                self.manager.open_hub(self, focus_chat=True)
+            else:
+                self.say(f"{FAMILIES[self.breed['family']]['sound']} ♥", 1.6)
+        elif key == "journal":
+            self.open_journal()
+        elif key == "customize":
+            if self.manager is not None and hasattr(self.manager, "open_creator"):
+                self.manager.open_creator(self)
+
+    def enterEvent(self, e):
+        self._hud_hover_since = time.monotonic()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hud_hover_since = None
+        if self._hud is not None and self._hud.visible_now and self._hud_leave_at is None:
+            self._hud_leave_at = time.monotonic()
+        super().leaveEvent(e)
+
+    def _hud_cursor_over(self):
+        cur = QCursor.pos()
+        px, py = self._xf, self._yf
+        if px - 6 <= cur.x() <= px + self.width() + 6 and py - 6 <= cur.y() <= py + self.height() + 6:
+            return True
+        if self._hud is not None and self._hud.visible_now:
+            g = self._hud.geometry()
+            if g.x() - 4 <= cur.x() <= g.x() + g.width() + 4 and \
+                    g.y() - 4 <= cur.y() <= g.y() + g.height() + 4:
+                return True
+        return False
+
+    def _hud_tick(self):
+        now = time.monotonic()
+        if self._hud is None or not self._hud.visible_now:
+            if self._hud_hover_since is not None and now - self._hud_hover_since >= 0.25 \
+                    and self._hud_cursor_over():
+                self._show_hud()
+            return
+        # visible: refresh stats; hide after cursor leaves both pet & HUD
+        self._hud.refresh(self.name, self._mood_emoji(), self.bond.level,
+                          self.brain.stats,
+                          dark=bool(self.manager.settings.get("theme_dark", False))
+                          if self.manager is not None and hasattr(self.manager, "settings") else False,
+                          laser_on=self._laser_pos() is not None)
+        if self._hud_cursor_over():
+            self._hud_leave_at = None
+        elif self._hud_leave_at is None:
+            self._hud_leave_at = now
+        elif now - self._hud_leave_at > 0.35:
+            self._hide_hud()
 
     def hearts(self, n=5):
-        for _ in range(n):
-            self.particles.append(("heart", self.rng.uniform(.3, .7), self.rng.uniform(.35, .55), time.monotonic()))
+        self.particles.hearts(n)
 
     def sparkles(self, n=6):
-        for _ in range(n):
-            self.particles.append(("sparkle", self.rng.uniform(.2, .8), self.rng.uniform(.25, .6), time.monotonic()))
+        self.particles.sparkles(n)
 
     def bubbles(self, n=7):
-        for _ in range(n):
-            self.particles.append(("bubble", self.rng.uniform(.25, .75), self.rng.uniform(.3, .55), time.monotonic()))
+        self.particles.bubbles(n)
 
     def play_sound(self, mood="happy"):
         now = time.monotonic()
@@ -457,6 +601,7 @@ class PetWindow(QWidget):
         if surprise:
             self.brain.set_state("picked", short=True)
             self.sweat(2)
+            self.particles.pop("!")
             self.say("😮!", 1.2)
             self.play_sound("excited")
 
@@ -464,6 +609,7 @@ class PetWindow(QWidget):
         self._laser_anchor = None
         if self.brain.state in ("laser_chase", "laser_crouch"):
             self.brain.set_state("look_cursor", short=True)
+            self.particles.pop("?")
             self.say("…? where did it go?", 1.6)
             self.sweat(1)
 
@@ -486,8 +632,67 @@ class PetWindow(QWidget):
                     focus_active=focus_on,
                     tricks=[self._TRICK_STATES[k] for k in self.bond.unlocked_tricks()]), other
 
+    def _physics_tick(self, dt):
+        """60 FPS-class motion layer: springs, micro-behavior particles,
+        adaptive frame throttle (60 FPS active / ~24 FPS peaceful)."""
+        now = time.monotonic()
+        if self.brain.state != self._state_tracked:
+            self._state_tracked = self.brain.state
+            self._state_since = now
+            self._sneeze_puffed = False
+        state_t = now - self._state_since
+        self.particles.update(dt)
+        st = self.brain.state
+        moving = st in ("walk", "run", "chase_toy", "chase_pet", "follow_cursor",
+                        "perch_walk", "laser_chase", "zoomies", "gift_bring")
+        # head tilt spring: curious 12-18° tilt toward a nearby cursor
+        cur = QCursor.pos()
+        c = self.center()
+        cdx, cdy = cur.x() - c.x(), cur.y() - c.y()
+        dist = math.hypot(cdx, cdy)
+        if dist < 280 and st in ("idle", "look_cursor", "sit", "focus_buddy"):
+            tilt_target = max(-18.0, min(18.0, (14.0 if cdx > 0 else -14.0) * (1 - dist / 280) + cdy * 0.02))
+        else:
+            tilt_target = max(-8.0, min(8.0, cdy * 0.03))
+        self._springs["head"].step(dt, tilt_target)
+        self._springs["ear"].step(dt, math.sin(now * 6.0) * 6 if moving else 0.6 * math.sin(now * 2.2))
+        self._springs["tail"].step(dt, math.sin(now * 3.1) * 6 if moving or st == "petted" else 0.0)
+        self._springs["acc"].step(dt, math.sin(now * 7.0 - 1.0) * 4 if moving else 0.0)
+        tilt_target = tilt_from_velocity(self._drag_vx, self._drag_vy) if self.dragging else 0.0
+        self._springs["tilt"].step(dt, tilt_target)
+        # micro-behavior particle beats
+        if st == "sneeze" and state_t > 0.45 and not self._sneeze_puffed:
+            self._sneeze_puffed = True
+            self.particles.dust(3, x=0.78 * self.facing + 0.5 - 0.39, y=0.6)
+            self.say("achoo!", 0.9)
+        if st == "sleep":
+            if now >= self._zzz_at:
+                self.particles.zzz(); self._zzz_at = now + 2.6
+            if now >= self._dream_at:
+                self.particles.dream_bubble(); self._dream_at = now + 6.0
+        if moving and abs(self._yf - self.ground_y()) < 4 and now >= self._dust_at:
+            self.particles.dust(1 if st != "zoomies" else 2,
+                                x=0.5 - self.facing * 0.18, y=0.96)
+            self._dust_at = now + (0.1 if st == "zoomies" else 0.32)
+        if st == "eat" and now >= self._crumb_at:
+            self.particles.crumbs(2); self._crumb_at = now + 0.35
+        if st == "petted" and self.rng.random() < dt * 0.7:
+            self.particles.notes(1)
+        # adaptive throttle: 60 FPS active, ~24 FPS when peacefully idle
+        ambient_only = all(p.kind in ("z", "dream") for p in self.particles.particles)
+        calm = st in ("idle", "sit", "sleep", "perch_sleep", "focus_buddy", "groom") \
+            and ambient_only and not self.dragging \
+            and not (self._hud is not None and self._hud.visible_now)
+        target_ms = 42 if calm else 16
+        if self._timer.interval() != target_ms:
+            self._timer.setInterval(target_ms)
+
     def _tick(self):
-        dt = TICK_MS / 1000
+        _now = time.monotonic()
+        dt = clamp_dt(_now - self._tick_prev_t) if self._tick_prev_t else 1 / 60
+        self._tick_prev_t = _now
+        if dt < 0.004:  # tight-loop/manual stepping: use nominal frame dt
+            dt = 1 / 60
         if self.manager is not None and hasattr(self.manager, "mark_dirty"):
             self.manager.mark_dirty()
         ctx, other = self._ctx()
@@ -551,6 +756,8 @@ class PetWindow(QWidget):
             self.grounded = False
         else:
             self._move(dt, other)
+        self._hud_tick()
+        self._physics_tick(dt)
         self.update()
 
     def _try_social(self, other=None, action=None):
@@ -760,6 +967,7 @@ class PetWindow(QWidget):
         self.brain.set_state("idle", short=True)
         if self.manager is not None and hasattr(self.manager, "spawn_item_for"):
             self.manager.spawn_item_for(self, "keepsake", gift_name, gift_icon)
+        self.particles.confetti(8)
         self.say("🎁 for you!", 1.8)
 
     def _reach_item(self):
@@ -880,6 +1088,7 @@ class PetWindow(QWidget):
                         if was_falling or st == "picked":
                             # landing squash (renderer jump pose) after a drop
                             self.brain.set_state("jump", short=True)
+                            self.particles.dust(6, x=0.5, y=0.96)
             else:
                 self.vy = 0
                 if st == "jump":
@@ -894,8 +1103,7 @@ class PetWindow(QWidget):
         self._apply_pos()
 
     def sweat(self, n=2):
-        for _ in range(n):
-            self.particles.append(("sweat", self.rng.uniform(.55, .8), self.rng.uniform(.2, .35), time.monotonic()))
+        self.particles.sweat(n)
 
     # ------------------------------------------------------------ painting
     def paintEvent(self, _):
@@ -912,6 +1120,12 @@ class PetWindow(QWidget):
         blink = (time.monotonic() % 3.9) < 0.13
         happy = self.brain.stats["happiness"] > 72 or st == "petted"
         cfg = dict(self.cfg); cfg["_look"] = look
+        cfg["_state_t"] = time.monotonic() - self._state_since
+        cfg["_head_tilt"] = self._springs["head"].x
+        cfg["_ear_lag"] = self._springs["ear"].x
+        cfg["_tail_spring"] = self._springs["tail"].x
+        cfg["_acc_bounce"] = self._springs["acc"].x
+        cfg["_drag_tilt"] = self._springs["tilt"].x
         if self.brain.state == "focus_buddy":
             cfg["_focus_prop"] = "mug" if len(self.name) % 2 == 0 else "book"
         # How far the window floats above its screen's floor (0 grounded,
@@ -944,52 +1158,10 @@ class PetWindow(QWidget):
                      look=look, blink=blink, happy=happy)
             p.restore()
         self._draw_particles(p, t)
-        self._draw_bubble(p, t)
         p.end()
 
     def _draw_particles(self, p, t):
-        now = t
-        alive = []
-        for kind, nx, ny, born in self.particles:
-            age = now - born
-            if age > 1.5: continue
-            alive.append((kind, nx, ny, born))
-            x = nx * self.width()
-            y = ny * self.height() - age * 26
-            if kind == "sweat":
-                y = ny * self.height() + age * 42  # sweat drops fall
-            alpha = max(0, int(235 * (1 - age / 1.5)))
-            if kind == "heart":
-                p.setFont(QFont("Segoe UI", 13)); p.setPen(QColor(232, 84, 120, alpha))
-                p.drawText(QPointF(x, y), "♥")
-            elif kind == "sparkle":
-                p.setFont(QFont("Segoe UI", 12)); p.setPen(QColor(245, 197, 66, alpha))
-                p.drawText(QPointF(x, y), "✦")
-            elif kind == "bubble":
-                p.setPen(QPen(QColor(140, 190, 235, alpha), 1.4))
-                p.setBrush(QBrush(QColor(190, 225, 250, alpha // 3)))
-                r = 4 + age * 6
-                p.drawEllipse(QPointF(x, y - age * 10), r, r)
-            elif kind == "sweat":
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QBrush(QColor(110, 180, 240, alpha)))
-                p.drawPolygon([QPointF(x, y - 8), QPointF(x - 4.5, y + 1), QPointF(x + 4.5, y + 1)])
-                p.drawEllipse(QPointF(x, y + 2), 4.5, 4.0)
-        self.particles = alive
-
-    def _draw_bubble(self, p, t):
-        if t > self.bubble_until or not self.bubble_text: return
-        p.setFont(QFont("Segoe UI", 10))
-        fm = p.fontMetrics()
-        tw = fm.horizontalAdvance(self.bubble_text) + 18
-        bw, bh = tw, 26
-        x = max(2, min(self.width() - bw - 2, self.width() / 2 - bw / 2))
-        y = 4
-        p.setPen(QPen(QColor(90, 80, 70), 1.2))
-        p.setBrush(QBrush(QColor(255, 253, 248, 235)))
-        p.drawRoundedRect(QRectF(x, y, bw, bh), 9, 9)
-        p.setPen(QColor(60, 50, 40))
-        p.drawText(QRectF(x, y + 3, bw, bh - 4), Qt.AlignmentFlag.AlignCenter, self.bubble_text)
+        self.particles.draw(p, self.width(), self.height())
 
     # ------------------------------------------------------------ mouse
     def mousePressEvent(self, e):
@@ -1008,6 +1180,11 @@ class PetWindow(QWidget):
                 self.sweat(2)
                 self.say("😮!", 0.9)
             if self.dragging:
+                _tmove = time.monotonic()
+                _mdt = max(0.008, _tmove - self._last_move_t)
+                self._drag_vx = 0.65 * self._drag_vx + 0.35 * (delta.x() / _mdt)
+                self._drag_vy = 0.65 * self._drag_vy + 0.35 * (delta.y() / _mdt)
+                self._last_move_t = _tmove
                 self._xf += delta.x(); self._yf += delta.y()
                 self.normalize_position()  # can't be dragged into the void between monitors
                 self._press = cur; self._apply_pos()
@@ -1032,6 +1209,7 @@ class PetWindow(QWidget):
                 else:
                     self.brain.react_petted(); self.hearts(4); self.play_sound("happy"); self._bond_gain("pet")
                     self.say(self.rng.choice(["♥", "hehe~", "purr…", "♥ ♥"]), 1.2)
+                    self._show_hud()
             self._press = None
         e.accept()
 

@@ -1,0 +1,56 @@
+{
+  "id": "chibi_fox",
+  "name": "Chibi Fox",
+  "frame_w": 48,
+  "frame_h": 36,
+  "fps": 6,
+  "anchor": [
+    0.5,
+    0.95
+  ],
+  "flip_horizontal": false,
+  "states": {
+    "idle": {
+      "file": "chibi_fox.png",
+      "row": 0,
+      "col": 0,
+      "frames": 1
+    },
+    "walk": {
+      "file": "chibi_fox.png",
+      "row": 0,
+      "col": 1,
+      "frames": 2
+    },
+    "sleep": {
+      "file": "chibi_fox.png",
+      "row": 0,
+      "col": 3,
+      "frames": 1
+    },
+    "happy": {
+      "file": "chibi_fox.png",
+      "row": 0,
+      "col": 4,
+      "frames": 1
+    },
+    "eat": {
+      "file": "chibi_fox.png",
+      "row": 0,
+      "col": 5,
+      "frames": 1
+    },
+    "picked": {
+      "file": "chibi_fox.png",
+      "row": 0,
+      "col": 6,
+      "frames": 1
+    },
+    "focus_buddy": {
+      "file": "chibi_fox.png",
+      "row": 0,
+      "col": 7,
+      "frames": 1
+    }
+  }
+}

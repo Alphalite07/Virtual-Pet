@@ -7,12 +7,14 @@ from pathlib import Path
 from PyQt6.QtCore import QLockFile, QTimer, Qt
 from PyQt6.QtGui import QGuiApplication, QIcon
 from PyQt6.QtWidgets import (QApplication, QInputDialog, QMenu, QSlider, QSystemTrayIcon,
-                             QMessageBox, QWidgetAction)
+                             QWidgetAction)
 
 from . import storage
 from .audio import SoundPlayer, clamp01
+from .bubbles import ToastNotification
 from .data import BREED_BY_ID
 from .focus import PRESETS, FocusPill, FocusTimer
+from .hub import CompanionHub
 from .ledges import ledge_by_hwnd, make_provider
 from .pet_window import PetWindow, ItemWindow, _all_screen_bounds
 from .creator import PetCreatorDialog
@@ -34,6 +36,10 @@ class PetManager:
         self.settings.setdefault("perch", True)
         self.settings.setdefault("global_speed", 1.0)
         self.settings.setdefault("paused", False)
+        self.settings.setdefault("ai_enabled", False)
+        self.settings.setdefault("ai_endpoint", "http://localhost:11434/v1/chat/completions")
+        self.settings.setdefault("ai_model", "llama3.2")
+        self._hub = None
         self.pets = []
         self.items = []
         self.rng = random.Random()
@@ -124,9 +130,26 @@ class PetManager:
         self.save_all()
         self._refresh_tray()
 
-    def open_creator(self, pet=None):
+    def toast(self, title, msg, icon="🐾", duration=4.5):
+        if ToastNotification is None:
+            logger.info("toast (no Qt): %s — %s", title, msg)
+            return None
+        dark = bool(self.settings.get("theme_dark", False))
+        return ToastNotification.show_toast(title, msg, icon=icon, duration=duration, dark=dark)
+
+    def open_hub(self, pet=None, focus_chat=False):
+        if CompanionHub is None:
+            logger.warning("Companion Hub unavailable on this platform")
+            return None
+        if self._hub is None:
+            self._hub = CompanionHub(self)
+        self._hub.show_for(pet, focus_chat=focus_chat)
+        return self._hub
+
+    def open_creator(self, pet=None, initial_breed_id=None):
         dlg = PetCreatorDialog(None, pet.to_record() if pet else None,
-                               sprite_packs=self.sprite_packs)
+                               sprite_packs=self.sprite_packs,
+                               initial_breed_id=initial_breed_id)
         if dlg.exec() and dlg.result():
             rec = dlg.result_record()
             if pet is None:
@@ -289,8 +312,7 @@ class PetManager:
             pet.bond.add_milestone("Completed a focus session 🍅", "🍅")
             pet._bond_gain("focus")
             pet.say("🎉 Focus complete! ☕ break time", 3.0)
-        if self._tray is not None:
-            self._tray.showMessage("🍅 Focus complete!", "Nice work — take a 5-minute break ☕", 4000)
+        self.toast("🍅 Focus complete!", "Nice work — take a 5-minute break ☕", icon="🍅", duration=6.0)
 
     def _sync_focus_ui(self):
         t = self.focus_timer
@@ -380,7 +402,9 @@ class PetManager:
         menu.addSeparator()
         menu.addAction("❌ Quit VPet", self.quit_all)
         tray.setContextMenu(menu)
-        tray.activated.connect(lambda r: self.open_creator(None) if r == QSystemTrayIcon.ActivationReason.DoubleClick else None)
+        tray.activated.connect(lambda r: self.open_hub() if r in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick) else None)
         tray.show()
         self._tray = tray
         self._refresh_tray()
@@ -487,7 +511,7 @@ class PetManager:
                 return
         except OSError as e:
             logger.exception("could not change launch-at-startup setting")
-            QMessageBox.warning(None, "VPet", f"Could not change startup setting:\n{e}")
+            self.toast("Startup setting failed", str(e), icon="⚠️", duration=6.0)
             sender = self.app.sender()
             if sender is not None and hasattr(sender, "setChecked"):
                 sender.setChecked(not on)
@@ -505,6 +529,10 @@ class PetManager:
         self._focus_qttimer.stop()
         if self.focus_pill is not None:
             self.focus_pill.hide(); self.focus_pill.deleteLater()
+        if self._hub is not None:
+            self._hub.close(); self._hub.deleteLater(); self._hub = None
+        if ToastNotification is not None:
+            ToastNotification.dismiss_all()
         self.audio.close()
         self.save_all()
         for p in list(self.pets):
@@ -524,7 +552,12 @@ def main(argv=None):
     lock = QLockFile(lock_path)
     lock.setStaleLockTime(30000)
     if not lock.tryLock(100):
-        QMessageBox.information(None, "VPet", "VPet is already running (see the tray icon).")
+        if ToastNotification is not None:
+            ToastNotification.show_toast("VPet is already running",
+                                         "See the tray icon — your pets are on duty 🐾",
+                                         duration=3.0)
+            QTimer.singleShot(1600, app.quit)
+            return app.exec()
         return 0
     app._single_instance_lock = lock  # keep alive for the process lifetime
     mgr = PetManager(app)
@@ -541,9 +574,9 @@ def main(argv=None):
         if win: win.say("Hi! I'm Mochi! ♥ Right-click me!", 4)
     mgr.setup_tray()
     if mgr._tray is None:
-        QMessageBox.information(None, "VPet",
-            "Your pet is roaming the desktop!\n\nRight-click the pet to feed, play and customize it.\n"
-            "Use the pet's menu → 'Add another pet…' to grow your zoo.")
+        mgr.toast("Welcome to VPet! 🐾",
+                  "Right-click your pet to feed, play and customize it — or open the Companion Hub from the pet menu.",
+                  duration=8.0)
     rc = app.exec()
     mgr.save_all()
     return rc
