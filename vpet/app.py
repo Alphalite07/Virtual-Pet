@@ -50,6 +50,9 @@ class PetManager:
         self.settings.setdefault("soundscape_enabled", False)
         self.settings.setdefault("soundscape_volumes", {})
         self.settings.setdefault("furniture", [])
+        self.settings.setdefault("cel_timing", True)
+        from . import classic_anim as _ca
+        _ca.CLASSIC_CEL_DEFAULT = bool(self.settings.get("cel_timing", True))
         self._hub = None
         self._save_cheer_at = {}
         # co-working pulse service (opt-in, privacy-safe by design)
@@ -662,6 +665,9 @@ class PetManager:
         act_start = menu.addAction("🚀 Launch at startup")
         act_start.setCheckable(True); act_start.setChecked(bool(self.settings.get("startup", False)))
         act_start.triggered.connect(self._toggle_startup)
+        act_cel = menu.addAction("🎞️ Classic cel timing (on twos)")
+        act_cel.setCheckable(True); act_cel.setChecked(bool(self.settings.get("cel_timing", True)))
+        act_cel.triggered.connect(self._toggle_cel_timing)
         act_theme = menu.addAction("🌙 Dark cozy theme")
         act_theme.setCheckable(True); act_theme.setChecked(bool(self.settings.get("theme_dark", False)))
         act_theme.triggered.connect(self._toggle_theme)
@@ -696,6 +702,13 @@ class PetManager:
         apply_theme(self.app, bool(on))
         if self._tray is not None and self._tray.contextMenu() is not None:
             self._tray.contextMenu().setStyleSheet(menu_qss(bool(on)))
+        self.save_all()
+
+    def _toggle_cel_timing(self, on):
+        """Classic Hand-Drawn Cel (on twos, 12fps holds) vs Smooth 60fps."""
+        self.settings["cel_timing"] = bool(on)
+        from . import classic_anim as _ca
+        _ca.CLASSIC_CEL_DEFAULT = bool(on)
         self.save_all()
 
     def _toggle_sound(self, on):

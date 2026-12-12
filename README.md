@@ -115,6 +115,19 @@ cats kneading, dogs chasing their tails, and birds ruffling. A capped
 particle layer adds hearts/notes, crumbs, soap bubbles, confetti on
 level-ups, and `!`/`?` pops when startled.
 
+Land pets are drawn by the **classic hand-drawn cel engine**
+(`vpet/classic_anim.py` + `vpet/ink.py`): one unified morphing
+silhouette solved from a bending spine spline (no separate body/head
+ovals), tapered brush-ink contours in warm charcoal-sepia, true
+3-joint digitigrade legs with curling wrist paws, and sculpted Disney
+faces (heavy lids, floating brows, snout bridges, cheek ruffs). Poses
+honour anticipation, overlapping action (ears/tail/head lag), and
+optional **on-twos cel timing (12 fps holds)** — toggle
+**🎞️ Classic cel timing** in the tray between *Classic Hand-Drawn Cel*
+and *Smooth 60fps*. See `docs/disney_turnaround.png` and
+`docs/disney_walk_cycles.png`. Birds, round pets and aquatic pets keep
+their legacy drawings; sprite packs and the pixel style are unchanged.
+
 ## The Pet Creator (Studio Customizer)
 
 * **99 breeds / 41 families** — dogs, cats, farm, wild, small pets, birds,
@@ -272,6 +285,8 @@ vpet/
   motion.py           spring-damper physics + jump-phase curves
   particles.py        capped per-pet particle/VFX system
   rig.py              hierarchical bone rig (FK) + pose blending
+  ink.py              tapered brush-ink stroker + cel-gouache shading helpers
+  classic_anim.py     unified Line-of-Action silhouette engine (Disney cel)
   cowork.py           privacy-safe typing-pulse detector + service
   soundscape.py       procedural ambient loop synthesizer + player
   furniture.py        placeable desktop props (bed/bowls/basket/post)
@@ -280,7 +295,7 @@ vpet/
   palette.py          floating quick-command palette (Ctrl+Shift+Space)
 scripts/build_exe.py  icon generator + PyInstaller driver
 asset/packs/          4 bundled sprite packs (chibi_corgi/calico/fox, pixel_slime)
-tests/                123 tests across all phases, passes, milestones & exotic stages
+tests/                130 tests across all phases, passes, milestones & exotic stages
 ```
 
 **Adding a breed** = one row in `BREEDS`. **Adding a species** = one
@@ -308,7 +323,7 @@ pip install -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-123 tests cover the breed library, brain determinism, persistence &
+130 tests cover the breed library, brain determinism, persistence &
 migration, multi-monitor clamping, ledge filtering/occlusion, toy
 physics, laser rising-edge, audio WAV validity, focus lifecycle, bond
 cooldowns/unlocks, sprite packs (incl. animated GIF/Shimeji import),

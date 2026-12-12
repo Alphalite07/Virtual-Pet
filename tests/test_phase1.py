@@ -42,7 +42,8 @@ def test_legacy_save_migrates(save_path):
     assert d["schema_version"] == 2
     assert d["settings"] == {"sound": True, "volume": 0.8, "perch": True,
                              "startup": False, "global_speed": 1.0,
-                             "focus_pill": True, "focus_break": True}
+                             "focus_pill": True, "focus_break": True,
+                             "cel_timing": True}
     assert d["pets"][0]["personality"] == "playful" and d["pets"][0]["pos"] is None
 
 

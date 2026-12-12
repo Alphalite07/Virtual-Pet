@@ -22,7 +22,8 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 2
 _DEFAULT_SETTINGS = {"sound": True, "volume": 0.8, "perch": True, "startup": False,
-                     "global_speed": 1.0, "focus_pill": True, "focus_break": True}
+                     "global_speed": 1.0, "focus_pill": True, "focus_break": True,
+                     "cel_timing": True}
 _STAT_KEYS = ("hunger", "thirst", "happiness", "energy", "affection", "cleanliness", "sleepiness")
 
 
@@ -64,6 +65,7 @@ def _normalize_settings(raw):
     out["perch"] = bool(raw.get("perch", True))
     out["focus_pill"] = bool(raw.get("focus_pill", True))
     out["focus_break"] = bool(raw.get("focus_break", True))
+    out["cel_timing"] = bool(raw.get("cel_timing", True))
     out["startup"] = bool(raw.get("startup", False))
     speed = _finite_float(raw.get("global_speed", 1.0), 1.0)
     out["global_speed"] = max(0.2, min(3.0, speed))

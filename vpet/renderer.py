@@ -99,6 +99,65 @@ class _P:
         self.p.drawPolygon([QPointF(x, y) for x, y in pts])
 
 
+_CLASSIC_BODIES = ("quadruped", "long", "bigcat", "mythical", "reptile", "trex")
+
+
+def _classic_applies(body_kind, breed, cfg):
+    """Classic cel engine is the default for land bodies (not birds/round/
+    aquatic/penguin, not the pixel style, not when cfg disables it)."""
+    if cfg.get("classic") is False or cfg.get("style") == "pixel":
+        return False
+    if breed["family"] == "axolotl":
+        return False  # gill frills keep their legacy finish
+    return body_kind in _CLASSIC_BODIES
+
+
+def _draw_classic_dispatch(painter, breed, fam, cfg, fur, belly, dark, light,
+                           eye_c, pattern, pat_col, ear_type, tail_type,
+                           state, t, head_mul, eye_mul, y_off, head_drop,
+                           head_tilt, leg_mode, blink, happy, ear_back,
+                           fluffy, scale, length_mul, breathe):
+    """Route to the unified classic silhouette engine; legacy fallback on
+    any unexpected error (logged, never silent)."""
+    import sys as _sys
+    from .classic_anim import draw_classic
+    body_kind = fam["body"]
+    if body_kind == "reptile":
+        cx, body_w, body_h, leg_len = 136, 156, 62, 24
+    elif body_kind == "trex":
+        cx, body_w, body_h, leg_len = 146, 150, 100, 86
+    else:
+        _short = {"dachshund": .55, "corgi": .62, "munchkin": .6, "pug": .7,
+                  "bulldog": .72, "pony": .8}
+        leg_len = 142 * fam["leg"] * _short.get(breed["id"], 1.0) * (0.8 if scale != 1 else 1.0)
+        body_h = 74 * (1.12 if cfg.get("style") == "kawaii" else 1.0)
+        if breed["family"] in ("pig", "capybara"):
+            body_h = 82
+        if breed["family"] == "elephant":
+            body_h, leg_len = 92, 58
+        body_w = 122 * length_mul * (1.25 if breed["family"] == "cow" else 1.0)
+        if breed["family"] == "horse":
+            body_w = 132
+        if body_kind == "long" and breed["family"] in ("ferret", "mouse", "rat", "otter"):
+            leg_len *= 0.8
+        cx = 138
+    ctx = dict(breed=breed, fam=fam, cfg=cfg, fur=fur, belly=belly, dark=dark,
+               light=light, eye_c=eye_c, pattern=pattern, pat_col=pat_col,
+               ear_type=ear_type, tail_type=tail_type, state=state, t=t,
+               head_mul=head_mul, eye_mul=eye_mul, y_off=y_off,
+               head_drop=head_drop, head_tilt=head_tilt, leg_mode=leg_mode,
+               blink=blink, happy=happy, ear_back=ear_back, fluffy=fluffy,
+               gy=GROUND_Y + y_off, cx=cx, body_w=body_w, body_h=body_h,
+               leg_len=leg_len, breathe=breathe)
+    try:
+        draw_classic(painter, ctx)
+        return True
+    except Exception as exc:  # never paint-fail the app for one breed/pose
+        print(f"[vpet] classic render fell back for {breed.get('id')} "
+              f"state={state}: {exc!r}", file=_sys.stderr)
+        return False
+
+
 def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=1,
              look=(0.0, 0.0), blink=False, happy=False):
     """Draw one pet in a CANVAS_W x CANVAS_H box, ground at GROUND_Y.
@@ -258,7 +317,13 @@ def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=
             d.p.drawLine(QPointF(30 + off, yy), QPointF(64 + off, yy))
 
     body_kind = fam["body"]
-    if body_kind == "bird":
+    if _classic_applies(body_kind, breed, cfg) and _draw_classic_dispatch(
+            painter, breed, fam, cfg, fur, belly, dark, light, eye_c, pattern,
+            pat_col, ear_type, tail_type, state, t, head_mul, eye_mul, y_off,
+            head_drop, head_tilt, leg_mode, blink, happy, ear_back, fluffy,
+            scale, _LENGTHS.get(breed["id"], 1.0), breathe):
+        pass
+    elif body_kind == "bird":
         _draw_bird(d, breed, fam, fur, belly, dark, light, eye_c, state, t, phase,
                    head_mul, eye_mul, y_off, head_drop, blink, happy, cfg, pattern, fluffy)
     elif body_kind == "penguin":
