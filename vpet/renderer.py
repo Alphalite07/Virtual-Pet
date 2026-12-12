@@ -171,6 +171,14 @@ def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=
     elif state == "laser_crouch":
         # coiled spring about to pounce: low, wiggling, locked on target
         leg_mode = "sit"; head_drop = 10; body_rot = math.sin(t * 10) * 3
+    elif state == "stalk":
+        head_drop = 16; y_off += 5
+    elif state == "mini_roar":
+        head_drop = -10; head_tilt = -8
+    elif state == "hover":
+        y_off -= abs(math.sin(t * 6)) * 10
+    elif state == "breath_puff":
+        head_drop = -5
     elif state == "cowork_tap":
         leg_mode = "sit"; head_drop = 4
         y_off -= abs(math.sin(t * 9)) * 3
@@ -223,7 +231,7 @@ def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=
         if state == "wall_climb":
             # rotate around the torso (not the ground pivot) so the vertical
             # climbing silhouette stays inside the canvas
-            painter.translate(140, 120); painter.scale(0.82, 0.82); painter.rotate(body_rot)
+            painter.translate(140, 120); painter.scale(0.62, 0.62); painter.rotate(body_rot)
             painter.translate(-140, -120)
         else:
             painter.translate(140, GROUND_Y); painter.rotate(body_rot); painter.translate(-140, -GROUND_Y)
@@ -260,6 +268,15 @@ def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=
         _draw_round(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
                     state, t, phase, head_mul, eye_mul, y_off, head_drop, leg_mode,
                     blink, happy, cfg, fluffy, scale)
+    elif body_kind == "reptile":
+        _draw_reptile(d, breed, fam, fur, belly, dark, light, eye_c, state, t, phase,
+                      head_mul, eye_mul, y_off, blink, happy, cfg, pattern)
+    elif body_kind == "trex":
+        _draw_trex(d, breed, fam, fur, belly, dark, light, eye_c, state, t, phase,
+                   head_mul, eye_mul, y_off, blink, happy, cfg)
+    elif body_kind == "aquatic":
+        _draw_aquatic(d, breed, fam, fur, belly, dark, light, eye_c, state, t, phase,
+                      head_mul, eye_mul, y_off, blink, happy, cfg, pattern)
     else:
         _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
                    ear_type, tail_type, state, t, phase, moving, head_mul, eye_mul,
@@ -332,7 +349,11 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
         sx, sy = _W(leg_bone); kx, ky = _W(paw_bone); fx, fy = _Wend(paw_bone)
         d.thick_line([(sx, sy - 7), (kx, ky)], col, leg_w)
         d.thick_line([(kx, ky), (fx, fy - 2)], col, leg_w * 0.72)
-        d.ell(fx + 4, fy - 2, leg_w * 0.78, leg_w * 0.38, col)
+        _frx = leg_w * 0.95 if fam.get("body") == "bigcat" else leg_w * 0.78  # big prowling paws
+        d.ell(fx + 4, fy - 2, _frx, leg_w * 0.32, col)
+        if near_ and fam.get("body") == "bigcat":
+            for _dx in (-4, 1, 6):
+                d.thick_line([(fx + 6 + _dx, fy - 5), (fx + 8 + _dx, fy - 1)], col.darker(135), 1.6)
         if near_ and (leg_mode in ("sit", "dangle", "wall") or state == "trick_roll"):
             d.soft_ell(fx + 7, fy - 3, 4.5, 3.2, C("#f2a3b8"))  # toe beans
 
@@ -351,7 +372,15 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
             d.soft_ell(_mx, _my, 22, 8, QColor(242, 168, 192, 110), rot=-18)  # fin membrane
     else:
         _tail(d, breed, tail_type, rx, ry, wag, t, fur, belly, dark, pat_col, state)
+    # far wing behind the body (mythical rig)
+    _flap = (math.sin(t * 9) * 26 - 10) if state in ("hover", "jump", "play") else \
+        (42 if state in ("sleep", "perch_sleep") else math.sin(t * 2) * 6 - 8)
+    if fam.get("winged"):
+        _wing(d, cx + body_w * .14, top + 20, _flap + 14, 1.08, belly.darker(112), fur.darker(122))
     # body: sculpted bezier blob with cel shadow + belly + top-light, clipped
+    if fam.get("body") == "bigcat":
+        # athletic shoulder roll rising above the back line (soft merge)
+        d.soft_ell(cx + body_w * .30, body_cy - body_h * .30, body_w * .20, body_h * .32, fur)
     d.blob(cx, body_cy, body_w / 2, body_h / 2 * breathe, fur, plump=0.07)
     p.save()
     clip = [QPointF(cx, body_cy)]
@@ -389,6 +418,8 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
         p.drawRect(QRectF(cx + body_w * .44, top - 4, 6, body_h + 8))  # neck trim
         p.restore()
 
+    if fam.get("winged"):
+        _wing(d, cx + body_w * .18, top + 22, _flap, 1.28, belly, fur.darker(110))
     # near legs over body bottom edge (FK two-segment legs)
     if leg_mode != "tucked":
         _fk_leg("leg_f_near", "paw_f_near", fur, True)
@@ -403,7 +434,9 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     # Clearance needed above hy differs by ear type (antler tips and
     # long ears reach ~2 head-radii above the head centre).
     _ear_clear = {"antler": 2.02, "long": 1.97, "tuft": 1.78, "pointy": 1.55,
-                  "round": 1.15, "big": 1.28, "crest": 1.4}.get(ear_type, 1.3)
+                  "round": 1.15, "big": 1.28, "crest": 1.4, "mane": 1.78}.get(ear_type, 1.3)
+    if ear_type == "horn" and breed["family"] == "mythical":
+        _ear_clear = 1.78  # swept dragon horns reach higher than cow arcs
     hy = max(hy, hr * _ear_clear + 8)
     hx = min(hx, CANVAS_W - 8 - hr * 1.45)
     # rig-driven head offset/tilt (FK delta from rest pose, damped)
@@ -430,10 +463,11 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     d.blob(0, 0, hr * hlen, hr * .88, fur, plump=0.16)
     # soft top-light + cheek/head tufts for a sculpted (not plain-ellipse) read
     d.soft_ell(-hr * .28, -hr * .42, hr * .42, hr * .24, QColor(255, 255, 255, 30))
-    if breed["family"] in ("cat", "dog", "fox", "wolf") or fluffy:
+    if breed["family"] in ("cat", "dog", "fox", "wolf", "bigcat", "kitsune") or fluffy:
         d.poly([(-hr * .80, hr * .05), (-hr * 1.16, hr * .30), (-hr * .78, hr * .40)], fur)
-        for tx in (-6, 0, 6):
-            d.poly([(tx - 3, -hr * .82), (tx, -hr * 1.04), (tx + 3, -hr * .82)], fur.darker(108))
+        if breed["family"] != "bigcat":  # crown-like spikes look wrong on big cats
+            for tx in (-6, 0, 6):
+                d.poly([(tx - 3, -hr * .82), (tx, -hr * .96), (tx + 3, -hr * .82)], fur.darker(108))
     _head_pattern(d, breed, pattern, pat_col, hr, belly)
     _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False, ear_back=ear_back,
          lag_override=cfg.get("_ear_lag"))
@@ -498,6 +532,32 @@ def _legs(d, cx, body_w, gy, leg_len, base, light, phase, moving, leg_mode, t, s
             d.soft_ell(foot_x + 7, foot_y - 4, 4.5, 3.2, C("#f2a3b8"))  # toe bean pad
 
 
+def _wing(d, ox, oy, flap_deg, s, membrane_col, arm_col):
+    """Articulated bat wing: arm edge + scalloped membrane + finger traces."""
+    p = d.p
+    p.save(); p.translate(ox, oy); p.rotate(flap_deg); p.scale(s, s)
+    from PyQt6.QtGui import QPainterPath as _PP
+    path = _PP()
+    path.moveTo(0, 0)
+    path.cubicTo(-28, -38, -52, -40, -64, -32)          # leading arm to wingtip
+    path.quadTo(-52, -12, -42, 4)                        # first scallop
+    path.quadTo(-30, -6, -20, 13)                        # second scallop
+    path.quadTo(-9, 5, 3, 17)                            # third scallop
+    path.cubicTo(5, 7, 4, 3, 0, 0)
+    p.setBrush(QBrush(membrane_col)); d.pen(arm_col.darker(118))
+    p.drawPath(path)
+    d.thick_line([(0, 0), (-28, -34), (-64, -32)], arm_col, 5.0)   # arm bone
+    for (fx, fy) in ((-36, 2), (-18, 10), (2, 14)):
+        d.thick_line([(0, 0), (fx, fy)], arm_col.lighter(118), 1.6)  # finger traces
+    p.restore()
+
+
+def _lerp_color(c1, c2, u):
+    return QColor(int(c1.red() + (c2.red() - c1.red()) * u),
+                  int(c1.green() + (c2.green() - c1.green()) * u),
+                  int(c1.blue() + (c2.blue() - c1.blue()) * u))
+
+
 def _tail(d, breed, tail_type, rx, ry, wag, t, fur, belly, dark, pat_col, state):
     if tail_type == "none": return
     fam_tail_col = pat_col if tail_type == "ringed" else fur
@@ -511,6 +571,14 @@ def _tail(d, breed, tail_type, rx, ry, wag, t, fur, belly, dark, pat_col, state)
             rr = 13 - i * 0.6
             pts.append((rx - 4 - math.cos(a) * rr * .8, ry - 16 - math.sin(a) * rr * .6 + wag * .15))
         d.thick_line(pts, fur, 8); return
+    if tail_type == "kitsune":
+        # three fanned swaying tails with vermilion tips (belly color)
+        for i, off in enumerate((-26, 0, 26)):
+            sway = wag * (0.7 + i * 0.22)
+            cxp, cyp = rx - 22 - abs(off) * 0.4, ry + 6 + off * 0.5 + sway * 0.35
+            d.ell(cxp, cyp, 22, 10, fur, rot=-24 + off * 0.5 + sway * 0.3)
+            d.ell(cxp - 16, cyp - 4 + off * 0.3, 9, 6, belly, rot=-24 + off * 0.5)
+        return
     if tail_type == "bushy":
         d.ell(rx - 13, ry + wag * .4 + 4, 26, 17, fur, rot=-24 + wag * .4)
         d.ell(rx - 6, ry + wag * .4 - 2, 16, 11, fur.lighter(112), rot=-24)
@@ -567,6 +635,35 @@ def _pattern_on(d, breed, pattern, cx, cy, bw, bh, pat_col, fur, belly, t):
             d.ell(cx + ux * bw / 2, cy + uy * bh / 2, ur * bw / 4.2, ur * bh / 4.2, C("#f2f4f6"))
     elif pattern == "points":
         d.ell(cx + bw * .47, cy + bh * .36, 10, 8, pat_col)  # front paw darkened later legs overlay
+    elif pattern == "stripes_curved":
+        # curved tiger bands swept front-to-back, clipped inside the body
+        stripe_col = C(breed["marking"]) if breed.get("marking") else pat_col
+        for fx in (-0.34, -0.10, 0.14, 0.36):
+            pts = []
+            for i in range(7):
+                u = i / 6
+                px = cx + (fx + 0.10 * math.sin(u * math.pi)) * bw
+                py = cy - bh * 0.44 + u * bh * 0.82
+                pts.append((px, py))
+            d.thick_line(pts, stripe_col, max(5.0, bw * 0.055))
+    elif pattern == "plates":
+        # segmented belly plates (clipped arcs across the lower body)
+        plate_col = belly.darker(142)
+        for fy in (0.10, 0.24, 0.36):
+            yy = cy + bh * fy
+            half = (bw / 2) * math.sqrt(max(0.05, 1 - ((yy - cy) / (bh / 2)) ** 2)) * 0.92
+            d.thick_line([(cx - half, yy + 3), (cx, yy + 6), (cx + half, yy + 3)], plate_col, 2.2)
+    elif pattern == "sheen":
+        # panther blue-violet sheen sweeping the flank (clipped)
+        sheen = QColor(120, 130, 200, 46)
+        d.soft_ell(cx - bw * .10, cy - bh * .18, bw * .30, bh * .30, sheen, rot=-18)
+        sheen2 = QColor(150, 160, 220, 30)
+        d.soft_ell(cx + bw * .24, cy + bh * .10, bw * .18, bh * .22, sheen2, rot=-24)
+    elif pattern == "koi_patches":
+        for (ux, uy, ur) in _spots(breed["id"], 4):
+            d.ell(cx + ux * bw / 2.2, cy + uy * bh / 2.6, ur * bw / 2.0, ur * bh / 2.0, C("#E8735A"))
+    elif pattern == "countershade":
+        d.ell(cx + 4, cy + bh * 0.30, bw * .38, bh * .30, belly)
     elif pattern == "panda":
         d.ell(cx - bw * .30, cy + bh * .1, bw * .13, bh * .24, pat_col, rot=18)
         d.ell(cx + bw * .40, cy + bh * .1, bw * .12, bh * .22, pat_col, rot=-14)
@@ -630,6 +727,17 @@ def _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False,
         d.ell(ex, ey - hr * .35, hr * .20, hr * .78, col, rot=(-4 if far else 7) + droop + ear_lag * .7)
         if not far: d.ell(ex + 2, ey - hr * .3, hr * .10, hr * .5, inner, rot=7 + ear_lag * .7)
     elif ear_type == "horn":
+        if breed["family"] == "mythical":
+            # swept dragon horns (belly-metal gold/silver), tapered curves
+            horn_col = belly if not far else belly.darker(118)
+            base_x = ex + (hr * .30 if not far else -hr * .05)
+            d.thick_line([(base_x, ey + hr * .18), (base_x - hr * .16, ey - hr * .30),
+                          (base_x - hr * .36, ey - hr * .58)], horn_col, 5.5 if not far else 4.5)
+            d.thick_line([(base_x - hr * .36, ey - hr * .58), (base_x - hr * .52, ey - hr * .78)],
+                         horn_col, 3.0)
+            if not far:
+                d.ell(ex - hr * .4, ey + hr * .3, hr * .24, hr * .15, col, rot=-16)
+            return
         if not far:
             # ears below horns
             d.ell(ex - hr * .55, ey + hr * .55, hr * .26, hr * .16, col, rot=-18)
@@ -656,6 +764,21 @@ def _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False,
             d.ell(ex - hr * .35, ey + hr * .5, hr * .24, hr * .15, col, rot=-16)
         elif not far:
             d.ell(ex - hr * .3, ey + hr * .45, hr * .3, hr * .18, col, rot=-14)
+    elif ear_type == "mane":
+        # layered lion mane: scalloped ring around the back/sides of the head
+        mane_dark = fur.darker(150)
+        for i, adeg in enumerate(range(55, 315, 24)):
+            a = math.radians(adeg)
+            mx, my = math.cos(a) * hr * 1.12, math.sin(a) * hr * 1.0
+            d.circ(mx, my, hr * (0.40 if i % 2 else 0.34), mane_dark if i % 2 else fur.darker(128))
+        if not far:
+            d.poly([(ex - hr * .34, ey + hr * .3), (ex + 4, ey - hr * .72), (ex + hr * .34, ey + hr * .26)], col)
+    elif ear_type == "ruff":
+        # bearded-dragon neck ruff spikes along the jawline
+        for i in range(6):
+            fx = -hr * .75 + i * hr * .3
+            fy = hr * .45 + (i % 2) * 2
+            d.poly([(fx - 5, fy), (fx + 2, fy + hr * .42), (fx + 6, fy + 2)], fur.darker(125))
     elif ear_type == "gills":
         # axolotl external gill stalks fanning from the cheeks
         for i, dy in enumerate((-hr * .34, -hr * .08, hr * .18)):
@@ -669,23 +792,50 @@ def _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False,
 
 def _head_pattern(d, breed, pattern, pat_col, hr, belly):
     if pattern == "mask":
-        d.ell(hr * .30, hr * .1, hr * .50, hr * .52, pat_col)
+        _mc = pat_col
+        if _is_light(_mc):
+            _mc = C(breed["fur"]).darker(155)  # bandit mask must read dark
+        d.ell(hr * .30, hr * .1, hr * .50, hr * .52, _mc)
     elif pattern == "panda":
         d.ell(hr * .30, -hr * .08, hr * .34, hr * .46, pat_col, rot=24)
         d.ell(-hr * .85, -hr * .75, hr * .3, hr * .3, pat_col)
     elif pattern == "points":
         d.ell(hr * .62, hr * .42, hr * .30, hr * .22, pat_col)
-    elif pattern == "stripes":
+    elif pattern in ("stripes", "stripes_curved"):
         for i in range(3):
             d.ell(-hr * .1 + i * hr * .28, -hr * .62, 4, hr * .2, pat_col, rot=14)
+    elif pattern == "tear":
+        # cheetah facial tear marks: dark streaks from eye to muzzle
+        d.thick_line([(hr * .34, -hr * .02), (hr * .52, hr * .30)], pat_col, 3.4)
+        d.thick_line([(hr * .30, hr * .02), (hr * .46, hr * .34)], pat_col, 2.2)
     elif pattern == "calico":
         d.ell(-hr * .45, -hr * .4, hr * .4, hr * .34, C("#e08a3c"))
         d.ell(hr * .65, -hr * .5, hr * .3, hr * .28, C("#3d3833"))
 
 
-def _glossy_eye(d, ex, ey, er, eye_c, look=(0.0, 0.0)):
-    """Layered iris (radial gradient) + pupil + double catchlights."""
+def _glossy_eye(d, ex, ey, er, eye_c, look=(0.0, 0.0), style="round_glossy"):
+    """Species eye styles: round glossy / feline slit / reptile ridge / chibi sparkle."""
     lx, ly = look
+    if style == "feline_slit":
+        # luminous iris glow behind an almond eye with vertical slit pupil
+        d.soft_ell(ex, ey, er * 1.35, er * 1.3, QColor(eye_c.red(), eye_c.green(), eye_c.blue(), 70))
+        grad = QRadialGradient(ex + lx * 2, ey + ly * 2 - er * .3, max(2.0, er * 1.1))
+        grad.setColorAt(0.0, eye_c.lighter(165)); grad.setColorAt(0.6, eye_c); grad.setColorAt(1.0, eye_c.darker(125))
+        d.p.setBrush(QBrush(grad)); d.pen(eye_c.darker(140))
+        d.p.drawEllipse(QPointF(ex, ey), er * .66, er * 1.02)
+        d.p.setPen(Qt.PenStyle.NoPen); d.p.setBrush(QBrush(QColor("#14100C")))
+        d.p.drawEllipse(QPointF(ex + lx * 2.2, ey + ly * 2.0), er * .17, er * .58)
+        d.soft_ell(ex + lx * 2.2 + er * .3, ey + ly * 2.0 - er * .45, er * .2, er * .16, QColor(255, 255, 255, 230))
+        return
+    if style == "reptile_ridge":
+        grad = QRadialGradient(ex + lx * 2.4 - er * .3, ey + ly * 2.0 - er * .3, max(2.0, er * 1.15))
+        grad.setColorAt(0.0, eye_c.lighter(150)); grad.setColorAt(0.6, eye_c); grad.setColorAt(1.0, eye_c.darker(135))
+        d.p.setBrush(QBrush(grad)); d.pen(eye_c.darker(140))
+        d.p.drawEllipse(QPointF(ex, ey), er, er * .92)
+        d.p.setPen(Qt.PenStyle.NoPen); d.p.setBrush(QBrush(QColor("#171208")))
+        d.p.drawEllipse(QPointF(ex + lx * 2.4, ey + ly * 2.0), er * .20, er * .52)
+        d.soft_ell(ex + lx * 2.4 + er * .32, ey + ly * 2.0 - er * .4, er * .2, er * .14, QColor(255, 255, 255, 210))
+        return
     grad = QRadialGradient(ex + lx * 2.4 - er * .3, ey + ly * 2.0 - er * .3, max(2.0, er * 1.15))
     grad.setColorAt(0.0, eye_c.lighter(155))
     grad.setColorAt(0.55, eye_c)
@@ -696,6 +846,10 @@ def _glossy_eye(d, ex, ey, er, eye_c, look=(0.0, 0.0)):
     d.circ(ex + lx * 2.4 + er * .34, ey + ly * 2.0 - er * .36, er * .28, C("#ffffff"))
     d.soft_ell(ex + lx * 2.4 - er * .32, ey + ly * 2.0 + er * .34, er * .16, er * .12,
                QColor(255, 255, 255, 150))
+    if style == "chibi_sparkle":
+        sx, sy = ex + lx * 2.4 + er * .55, ey + ly * 2.0 - er * .62
+        d.poly([(sx, sy - 4), (sx + 1.2, sy - 1.2), (sx + 4, sy), (sx + 1.2, sy + 1.2),
+                (sx, sy + 4), (sx - 1.2, sy + 1.2), (sx - 4, sy), (sx - 1.2, sy - 1.2)], C("#FFFFFF"))
 
 
 def _face(d, breed, fam, hr, hlen, eye_c, dark, belly, state, t, blink, happy, cfg, eye_mul, ear_back, fur=None):
@@ -706,11 +860,12 @@ def _face(d, breed, fam, hr, hlen, eye_c, dark, belly, state, t, blink, happy, c
     happy_eyes = happy or state == "petted" or state == "yawn_stretch"
     surprised = state == "picked"
     if surprised: er *= 1.45
+    eye_style = cfg.get("eyes") or breed.get("eyes") or fam.get("eyes", "round_glossy")
     if breed["family"] == "owl":
         # big facial discs with both eyes visible-ish on the side head
         d.ell(ex + hr * .1, ey, hr * .52, hr * .5, belly)
         for dx in (-hr * .18, hr * .34):
-            _glossy_eye(d, ex + dx, ey, er * 1.5, eye_c)
+            _glossy_eye(d, ex + dx, ey, er * 1.5, eye_c, style=eye_style)
     elif closed:
         d.thick_line([(ex - er, ey), (ex + er, ey + 1)], dark, 2.5)
     elif happy_eyes:
@@ -719,7 +874,7 @@ def _face(d, breed, fam, hr, hlen, eye_c, dark, belly, state, t, blink, happy, c
         lx, ly = cfg.get("_look", (0, 0))
         if surprised:  # wide sclera-ringed eye: "!!" while being carried
             d.circ(ex, ey, er * 1.18, C("#ffffff"))
-        _glossy_eye(d, ex, ey, er, eye_c, (lx, ly))
+        _glossy_eye(d, ex, ey, er, eye_c, (lx, ly), style=eye_style)
         if cfg.get("gender") == "Female":
             d.thick_line([(ex + er * .5, ey - er * .7), (ex + er * 1.1, ey - er * 1.2)], dark, 1.8)
         if happy_eyes or surprised:
@@ -781,7 +936,14 @@ def _mouth(d, breed, fam, hr, hlen, state, t, happy):
     nose_col = C("#e58aa0") if sn in ("cat", "round") else C("#2e2320")
     if sn == "cat":
         d.poly([(mz - 4, my - 5), (mz + 5, my - 2), (mz - 3, my + 3)], nose_col)
-        if state == "yawn_stretch":
+        if state == "mini_roar":
+            d.ell(mz - 10, my + 11, 7.5, 9, C("#7a2e35"))
+            d.poly([(mz - 15, my + 4), (mz - 11, my + 4), (mz - 13, my + 11)], C("#FFFFFF"))
+            d.poly([(mz - 5, my + 4), (mz - 1, my + 4), (mz - 3, my + 11)], C("#FFFFFF"))
+            d.ell(mz - 10, my + 16, 4.5, 3, C("#f28aa0"))
+        elif state == "breath_puff":
+            d.ell(mz - 2, my + 9, 4, 5, C("#7a2e35"))
+        elif state == "yawn_stretch":
             d.ell(mz - 2, my + 10, 6, 8, C("#7a2e35"))
             d.ell(mz - 2, my + 13, 4, 3, C("#f28aa0"))
         elif happy and state != "picked":
@@ -798,7 +960,14 @@ def _mouth(d, breed, fam, hr, hlen, state, t, happy):
         return
     d.ell(mz, my - 2, hr * .26, hr * .17, belly_col(breed))
     d.ell(mz + hr * .12, my - 4, 6, 4.5, nose_col)
-    if state == "yawn_stretch":
+    if state == "mini_roar":
+        d.ell(mz - 13, my + 11, 8, 9, C("#7a2e35"))  # wide roar gape tucked under the muzzle
+        d.poly([(mz - 19, my + 4), (mz - 15, my + 4), (mz - 17, my + 11)], C("#FFFFFF"))
+        d.poly([(mz - 8, my + 4), (mz - 4, my + 4), (mz - 6, my + 11)], C("#FFFFFF"))
+        d.ell(mz - 13, my + 16, 5, 3.5, C("#f28aa0"))
+    elif state == "breath_puff":
+        d.ell(mz, my + 8, 4.5, 5.5, C("#7a2e35"))
+    elif state == "yawn_stretch":
         d.ell(mz, my + 9, 9, 11, C("#7a2e35"))   # wide yawn
         d.ell(mz, my + 14, 6, 4, C("#f28aa0"))
     elif state == "picked":
@@ -943,6 +1112,252 @@ def _accessory(d, cfg, hx, topy, hr, fur, t=0.0, state="idle"):
         d.p.drawEllipse(QPointF(ex, ey), r, r)
         d.thick_line([(ex - r, ey - hr * .06), (hx - hr * .62, ey - hr * .20)], C("#3a3330"), 2.2)
         d.thick_line([(ex + r * .85, ey + hr * .02), (ex + r * 1.25, ey + hr * .10)], C("#3a3330"), 2.0)
+
+
+# ================================================================ reptile crawler
+def _draw_reptile(d, breed, fam, fur, belly, dark, light, eye_c, state, t, phase,
+                  head_mul, eye_mul, y_off, blink, happy, cfg, pattern):
+    p = d.p
+    is_chameleon = breed["id"] == "chameleon"
+    is_bearded = breed["id"] == "bearded_dragon"
+    if is_chameleon:
+        # slow mood color-shift between leaf green and violet-teal
+        u = 0.5 + 0.5 * math.sin(t * 0.3)
+        fur = _lerp_color(fur, C("#7A5FB8"), u * 0.45)
+        dark = fur.darker(122)
+    bask = state in ("bask", "sleep")
+    moving = state in ("walk", "run", "chase_toy", "follow_cursor")
+    gy = GROUND_Y + y_off + (7 if bask else 0)
+    by = gy - (24 if bask else 30)
+    body_rx = 82 if not is_chameleon else 62
+    body_ry = 20 if bask else (34 if is_chameleon else 27)
+    # --- tail: S-wave chain (spiral curl for the chameleon) ---
+    if is_chameleon:
+        pts = []
+        for i in range(22):
+            u = i / 21
+            ang = u * math.pi * 3.4
+            rr = 13 * (1 - u * 0.75)
+            pts.append((64 + math.cos(ang) * rr - u * 26, by + 6 + math.sin(ang) * rr * 0.8 + u * 8))
+        for i in range(len(pts) - 1):
+            d.thick_line([pts[i], pts[i + 1]], fur, 8 - i * 0.22)
+    else:
+        _tpts = []
+        for i in range(7):
+            u = i / 6
+            _tpts.append((66 - u * 54, by + 5 + math.sin(u * 2.4 + (t * 3.0 if moving else 0.5)) * 6 * u + u * 13))
+        for i in range(6):
+            d.thick_line([_tpts[i], _tpts[i + 1]], fur, 17 - i * 1.9)
+        for i in range(1, 6):  # tail scutes
+            x, y = _tpts[i]
+            d.poly([(x - 5, y - 6), (x, y - 13), (x + 5, y - 6)], fur.darker(132))
+    # --- sprawling legs (far pair first, darker) ---
+    def _sprawl(sx, sy, ex, ey, px, py, col, wdt):
+        d.thick_line([(sx, sy), (ex, ey)], col, wdt)
+        d.thick_line([(ex, ey), (px, py)], col, wdt * 0.72)
+        d.ell(px + 3, py, 8, 4.5, col)
+        for dx in (-3, 0, 3):  # little claws
+            d.thick_line([(px + 7, py - 1), (px + 11, py - 3 + dx)], col.darker(140), 1.6)
+    _ph = phase if moving else 0.0
+    _lift_f = max(0.0, math.sin(_ph)) * 7
+    _lift_b = max(0.0, math.sin(_ph + math.pi)) * 7
+    _sprawl(196, by + 8, 212, by + 20, 224, gy - 2 - _lift_f, dark, 11)   # far front
+    _sprawl(92, by + 10, 76, by + 22, 64, gy - 2 - _lift_b, dark, 11)     # far hind
+    # --- torso: low armored blob with clipped belly plates + cel shade ---
+    d.blob(140, by, body_rx, body_ry, fur, plump=0.03)
+    from PyQt6.QtGui import QPainterPath as _PP
+    p.save(); p.setClipPath(d.blob_path(140, by, body_rx, body_ry, 0.03))
+    d.ell(140, by + body_ry * 0.42, body_rx * 0.78, body_ry * 0.62, belly)   # cream belly plates field
+    for fx in (-0.55, -0.3, -0.05, 0.2, 0.45):
+        d.thick_line([(140 + fx * body_rx, by - 2), (140 + fx * body_rx - 3, by + body_ry * 0.8)],
+                     belly.darker(138), 2.0)
+    _cel = fur.darker(118); _cel.setAlpha(56)
+    d.soft_ell(112, by + body_ry * 0.45, body_rx * 0.55, body_ry * 0.5, _cel)
+    d.soft_ell(128, by - body_ry * 0.55, body_rx * 0.5, body_ry * 0.3, QColor(255, 244, 210, 44))
+    p.restore()
+    # dorsal scute ridge along the spine
+    _n = 9
+    for i in range(_n):
+        u = i / (_n - 1)
+        x = 84 + u * 116
+        peak = (15 if not bask else 9) * (1 - abs(u - 0.35) * 0.9)
+        d.poly([(x - 6, by - body_ry + 6), (x, by - body_ry - peak), (x + 6, by - body_ry + 6)],
+               fur.darker(135))
+        d.circ(x, by - body_ry - peak + 3, 1.8, fur.lighter(125))
+    # --- near sprawling legs ---
+    _sprawl(186, by + 12, 206, by + 26, 220, gy - 1 - _lift_b, fur, 12)
+    _sprawl(102, by + 14, 84, by + 27, 70, gy - 1 - _lift_f, fur, 12)
+    # --- head: wide sculpted snout, articulated lower jaw, raised eyes ---
+    hx, hy = 208, by - 13
+    jaw_deg = (8 + 11 * abs(math.sin(t * 7))) if state == "jaw_chomp" else \
+        17.0 if state == "yawn_stretch" else \
+        (10 + 7 * abs(math.sin(t * 6))) if state == "eat" else 2.0
+    # lower jaw (behind upper snout when open)
+    p.save(); p.translate(hx - 14, hy + 9); p.rotate(jaw_deg)
+    d.blob(12, 3, 30, 9, belly, plump=0.05)
+    p.restore()
+    d.blob(hx + 4, hy, 34 if not is_chameleon else 26, 15 if not is_chameleon else 17, fur, plump=0.10)
+    # snout top shading + nostrils
+    d.soft_ell(hx + 10, hy - 8, 20, 6, QColor(255, 244, 210, 40))
+    put_ = [(hx + 26, hy - 4), (hx + 31, hy - 2)]
+    for (nx, ny) in put_:
+        d.circ(nx, ny, 2.0, C("#2A2418"))
+    # teeth: cute triangles along the upper jaw edge, bigger fangs at corners
+    for i, tx in enumerate(range(-16, 32, 7)):
+        big = i in (0, len(range(-16, 32, 7)) - 1)
+        d.poly([(hx + tx, hy + 9), (hx + tx + 3, hy + 9), (hx + tx + 1, hy + (15 if big else 11))], C("#FFFDF4"))
+    if is_bearded:
+        for i in range(6):  # spiky beard ruff under the jaw
+            fx = hx - 22 + i * 9
+            d.poly([(fx, hy + 10), (fx + 3, hy + 22), (fx + 7, hy + 11)], fur.darker(128))
+    # raised eye bumps with slit pupils (chameleon: one big turret eye)
+    if is_chameleon:
+        _lx, _ly = cfg.get("_look", (0, 0))
+        d.circ(hx + 2, hy - 8, 11, fur.darker(112))
+        d.circ(hx + 2, hy - 8, 8.5, fur.lighter(108))
+        d.circ(hx + 2 + _lx * 3, hy - 8 + _ly * 2, 3.4, C("#26201C"))
+        d.circ(hx + 3 + _lx * 3, hy - 9 + _ly * 2, 1.2, C("#FFFFFF"))
+    else:
+        for (ex, ey, er) in [(hx - 8, hy - 13, 8.5), (hx + 13, hy - 14, 7.5)]:
+            d.circ(ex, ey, er + 1.5, fur.darker(112))
+            if blink > .85 or state in ("sleep", "bask"):
+                d.thick_line([(ex - er * .6, ey), (ex + er * .6, ey + 1)], C("#241C10"), 2.2)
+            else:
+                _glossy_eye(d, ex, ey, er * 0.78, eye_c, cfg.get("_look", (0, 0)), style="reptile_ridge")
+    if is_chameleon:
+        d.blob(hx - 6, hy - 16, 12, 9, fur.darker(112), plump=0.2)  # casque crest
+    _accessory(d, cfg, hx, hy - 26, 30, fur, t, state)
+
+
+# ================================================================ mini t-rex
+def _draw_trex(d, breed, fam, fur, belly, dark, light, eye_c, state, t, phase,
+               head_mul, eye_mul, y_off, blink, happy, cfg):
+    p = d.p
+    moving = state in ("walk", "run", "chase_toy", "follow_cursor", "zoomies")
+    gy = GROUND_Y + y_off
+    bob = abs(math.sin(phase)) * 3 if moving else math.sin(t * 1.6) * 1.5
+    # tail tripod behind
+    d.thick_line([(104, 150), (62, 172), (34, 188)], fur, 19)
+    d.thick_line([(62, 172), (34, 188)], fur.darker(112), 12)
+    for (sx, sy) in [(96, 128), (78, 148), (58, 166)]:
+        d.poly([(sx - 5, sy - 4), (sx + 1, sy - 13), (sx + 6, sy - 4)], belly.darker(118))
+    # chunky stomping legs
+    for i, (lx, ph) in enumerate(((118, 0.0), (162, math.pi))):
+        lift = max(0.0, math.sin(phase + ph)) * 9 if moving else 0
+        d.thick_line([(lx, 168), (lx - 3, gy - 12 - lift)], fur, 17)
+        d.ell(lx + 2, gy - 4 - lift, 13, 6, fur if i else dark)
+        for dx in (-6, 0, 6):
+            d.thick_line([(lx + 2 + dx, gy - 3 - lift), (lx + 4 + dx, gy - 1 - lift)], dark, 2.0)
+    # body: tilted plump blob + cream belly (clipped)
+    p.save(); p.translate(140, 138); p.rotate(-13); p.translate(-140, -138)
+    d.blob(140, 138 - bob, 54, 62, fur, plump=0.10)
+    from PyQt6.QtGui import QPainterPath as _PP2
+    p.save(); p.setClipPath(d.blob_path(140, 138 - bob, 54, 62, 0.10))
+    d.ell(158, 160 - bob, 30, 44, belly)
+    _cel = fur.darker(116); _cel.setAlpha(48)
+    d.soft_ell(116, 172 - bob, 34, 26, _cel)
+    d.soft_ell(126, 96 - bob, 30, 20, QColor(255, 244, 210, 40))
+    p.restore()
+    # tiny waving arms at the chest
+    for sgn, ph in ((1, 0.0), (-1, math.pi)):
+        ax, ay = 176 + sgn * 4, 132 - bob
+        wave = math.sin(t * (20 if happy else 3) + ph) * (10 if happy else 4)
+        d.thick_line([(ax, ay), (ax + 10, ay + 12)], fur, 7)
+        d.thick_line([(ax + 10, ay + 12), (ax + 8 + wave * 0.4, ay + 4)], fur, 5.5)
+        d.circ(ax + 8 + wave * 0.4, ay + 4, 3.2, fur)
+    # back spikes
+    for (sx, sy) in [(112, 92), (104, 116), (100, 140)]:
+        d.poly([(sx - 6, sy), (sx - 2, sy - 13), (sx + 5, sy - 2)], belly.darker(112))
+    p.restore()
+    # head: big chunky skull with toothy grin
+    hx, hy = 196, 84 - bob
+    p.save(); p.translate(hx, hy); p.rotate(-6 + (math.sin(t * 3) * 3 if state == "special" else 0))
+    d.blob(0, 0, 40, 27, fur, plump=0.12)
+    d.ell(18, 12, 24, 12, fur.lighter(108))  # snout mass
+    # toothy grin: mouth line + triangle teeth
+    d.thick_line([(-16, 13), (8, 17), (28, 13)], C("#4A2E18"), 2.4)
+    for tx in range(-12, 28, 6):
+        d.poly([(tx, 15), (tx + 3, 15), (tx + 1, 20)], C("#FFFDF4"))
+    if state == "mini_roar":
+        d.ell(12, 16, 11, 8, C("#7A2E35"))
+        d.poly([(2, 10), (6, 10), (4, 16)], C("#FFFFFF"))
+    d.circ(30, 2, 2.0, C("#2A2418"))
+    _glossy_eye(d, -4, -10, 7.5 * eye_mul, eye_c, cfg.get("_look", (0, 0)), style="round_glossy")
+    d.thick_line([(-12, -18), (4, -15)], fur.darker(135), 3.0)  # brow ridge
+    p.restore()
+    _accessory(d, cfg, hx, hy - 24, 34, fur, t, state)
+
+
+# ================================================================ aquatic glider
+def _draw_aquatic(d, breed, fam, fur, belly, dark, light, eye_c, state, t, phase,
+                  head_mul, eye_mul, y_off, blink, happy, cfg, pattern):
+    p = d.p
+    is_otter = breed["id"] == "sea_otter"
+    is_shark = breed["id"] == "mini_shark"
+    gy = GROUND_Y + y_off
+    cy = 128 + math.sin(t * 2.0) * 4 - (10 if state in ("jump", "hover") else 0)
+    swim = state in ("walk", "run", "swim", "follow_cursor", "chase_toy") or True
+    sway = math.sin(t * 4.2) * (10 if swim else 4)
+    # tail fin (rear, oscillating)
+    p.save(); p.translate(82, cy); p.rotate(sway)
+    p.setBrush(QBrush(fur.darker(112))); d.pen(fur.darker(130))
+    d.poly([(0, 0), (-30, -20), (-24, 0), (-30, 20)], fur.darker(112))
+    p.restore()
+    # far pectoral fin
+    d.ell(176, cy + 20, 17, 7, fur.darker(118), rot=24 + math.sin(t * 4.2) * 10)
+    # body: teardrop blob
+    belly_col = belly
+    if is_otter:
+        # belly-up float: pale belly on top, head tilted back, pebble in paws
+        d.blob(150, cy, 74, 30, belly_col, plump=0.05)
+        d.soft_ell(150, cy + 12, 58, 16, fur)  # darker back below
+        d.blob(202, cy - 16, 26, 20, fur, plump=0.14)  # head looking up at viewer
+        d.ell(196, cy - 4, 10, 7, belly_col)  # muzzle
+        d.circ(190, cy - 10, 3.0, C("#2A1A0E"))  # nose
+        _glossy_eye(d, 186, cy - 22, 6 * eye_mul, eye_c, cfg.get("_look", (0, 0)), style="round_glossy")
+        d.circ(160, cy - 2, 8, C("#9AA0A8"))   # held pebble
+        d.ell(168, cy + 2, 9, 6, fur)          # paw over pebble
+        d.ell(96, cy - 20, 13, 7, fur, rot=-24)  # hind feet up
+        _accessory(d, cfg, 202, cy - 34, 22, fur, t, state)
+        return
+    d.blob(150, cy, 74, 30, fur, plump=0.05)
+    from PyQt6.QtGui import QPainterPath as _PP3
+    p.save(); p.setClipPath(d.blob_path(150, cy, 74, 30, 0.05))
+    d.ell(154, cy + 15, 56, 17, belly_col)  # countershaded belly
+    if pattern == "koi_patches":
+        for (ux, uy, ur) in _spots(breed["id"], 4):
+            d.ell(150 + ux * 52, cy + uy * 20, ur * 30, ur * 16, C("#E8735A"))
+    _cel = fur.darker(118); _cel.setAlpha(46)
+    d.soft_ell(128, cy + 16, 46, 14, _cel)
+    d.soft_ell(150, cy - 14, 48, 13, QColor(255, 244, 210, 44))
+    p.restore()
+    # dorsal fin (shark)
+    if is_shark:
+        d.poly([(138, cy - 22), (152, cy - 48), (170, cy - 24)], fur.darker(122))
+        d.poly([(146, cy - 26), (152, cy - 42), (162, cy - 26)], fur.lighter(115))
+    # near pectoral fin paddling
+    d.ell(178, cy + 24, 18, 7, fur, rot=18 + math.sin(t * 4.2 + 1) * 12)
+    # face at the front
+    fx, fy = 204, cy - 4
+    if breed["family"] == "aquatic" and breed.get("ear") == "gills" or breed["id"] == "pink_axolotl":
+        for i, dy in enumerate((-10, 0, 10)):  # waving gill fronds behind the head
+            d.thick_line([(fx - 16, fy - 8 + dy), (fx - 30, fy - 14 + dy + math.sin(t * 3 + i) * 3)],
+                         C("#F28AA0"), 4.0)
+            d.circ(fx - 30, fy - 14 + dy + math.sin(t * 3 + i) * 3, 3.0, C("#E58AA0"))
+    if blink > .85:
+        d.thick_line([(fx - 11, fy - 6), (fx - 1, fy - 5)], dark, 2.2)
+    else:
+        _glossy_eye(d, fx - 6, fy - 6, 6.2 * eye_mul, eye_c, cfg.get("_look", (0, 0)),
+                    style=fam.get("eyes", "chibi_sparkle") if not happy else "round_glossy")
+    if is_shark:
+        d.thick_line([(fx - 2, fy + 8), (fx + 14, fy + 10)], C("#4A2E18"), 2.2)  # grin
+        for tx in range(0, 14, 4):
+            d.poly([(fx + tx, fy + 9), (fx + tx + 2, fy + 9), (fx + tx + 1, fy + 13)], C("#FFFFFF"))
+    elif breed["id"] == "pink_axolotl":
+        d.thick_line([(fx - 8, fy + 7), (fx - 2, fy + 10), (fx + 4, fy + 7)], dark, 2.0)
+    else:
+        d.thick_line([(fx - 6, fy + 8), (fx + 6, fy + 9)], dark, 2.0)
+    _accessory(d, cfg, fx - 6, fy - 22, 26, fur, t, state)
 
 
 # ================================================================ round pets

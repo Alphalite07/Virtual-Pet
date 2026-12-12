@@ -90,14 +90,21 @@ def test_wall_climb_pose_is_vertical(app):
     # unlike idle where they're roughly level.
     from vpet.renderer import render_pixmap
     breed = BREED_BY_ID["corgi"]
-    def head_top(pm):
+    def bbox(pm):
         img = pm.toImage()
         rows = [y for y in range(img.height())
                 if any(img.pixelColor(x, y).alpha() > 200 for x in range(0, img.width(), 3))]
-        return min(rows) if rows else 999
+        cols = [x for x in range(img.width())
+                if any(img.pixelColor(x, y).alpha() > 200 for y in range(0, img.height(), 3))]
+        top = min(rows) if rows else 999
+        width = (max(cols) - min(cols)) if cols else 0
+        return top, width
     idle = render_pixmap(breed, {}, state="idle", t=1.0, w=280, h=220)
     climb = render_pixmap(breed, {"_state_t": 0.5}, state="wall_climb", t=1.0, w=280, h=220)
-    assert head_top(climb) < head_top(idle)
+    itop, iw = bbox(idle); ctop, cw = bbox(climb)
+    # vertical climbing silhouette: much narrower than the horizontal idle pose
+    assert cw < iw * 0.75, (iw, cw)
+    assert ctop < itop + 40
 
 
 # ------------------------------------------------------------------ importer

@@ -9,7 +9,7 @@ import json, logging, queue, re, threading, urllib.request
 
 logger = logging.getLogger(__name__)
 
-from .data import BREEDS, BREED_BY_ID, FAMILIES
+from .data import BREEDS, BREED_BY_ID, FAMILIES, FEATURED_BREEDS, archetype_of
 from .progression import TRICKS, xp_progress
 
 _TRICK_PHRASES = {"roll over": "roll_over", "backflip": "backflip",
@@ -51,11 +51,23 @@ def parse_command(text, pets=(), active=None):
     for phrase, key in _TRICK_PHRASES.items():
         if phrase in low:
             cmd.update(kind="trick", arg=key); return cmd
+    _species_words = [("roar", "mini_roar"), ("prowl", "stalk"), ("stalk", "stalk"),
+                      ("chomp", "jaw_chomp"), ("bask", "bask"), ("hover", "hover"),
+                      ("breath fire", "breath_puff"), ("breath puff", "breath_puff"),
+                      ("breathe fire", "breath_puff"), ("swim", "swim")]
+    for word, st in _species_words:
+        if word in low:
+            cmd.update(kind="species_action", arg=st); return cmd
     if "perch" in low or "on my window" in low or "window top" in low:
         cmd["kind"] = "perch"; return cmd
     if re.search(r"\bsummon\b|\badopt\b|\badd a\b|\bget a\b", low):
         for b in BREEDS:
             if b["name"].lower() in low or FAMILIES[b["family"]]["label"].lower() in low:
+                cmd.update(kind="summon", arg=b["id"]); return cmd
+        words = set(re.findall(r"[a-z]+", low))
+        for b in BREEDS:
+            name_words = [wd for wd in b["name"].lower().split() if len(wd) > 3]
+            if any(wd in words for wd in name_words):
                 cmd.update(kind="summon", arg=b["id"]); return cmd
         cmd.update(kind="summon", arg=None); return cmd
     if any(w in low for w in ("feed", "treat", "eat", "hungry", "snack")):
@@ -118,6 +130,44 @@ def phase_for_hour(hour):
     if 17 <= h < 21:
         return "sunset"
     return "night"
+
+
+GALLERY_FILTERS = ["All", "Featured", "Big Cats", "Reptiles & Dinos", "Mythical",
+                   "Aquatic", "Dogs", "Cats", "Wild & Farm", "Sprite Packs"]
+
+_PORTRAIT_CACHE = {}
+
+
+def filter_key_for_breed(breed):
+    arch = archetype_of(breed)
+    return {
+        "Big Cat": "Big Cats", "Reptile": "Reptiles & Dinos", "Mythical": "Mythical",
+        "Aquatic": "Aquatic", "Dog": "Dogs", "Cat": "Cats",
+    }.get(arch, "Wild & Farm")
+
+
+def _subsequence(needle, haystack):
+    it = iter(haystack)
+    return all(ch in it for ch in needle)
+
+
+def breed_matches(breed, query):
+    """Fuzzy search over breed name / archetype / family / category.
+    Tolerant (substring / word-prefix) without matching unrelated breeds
+    the way raw subsequences do ('gator' must not match goat+farm)."""
+    if not query:
+        return True
+    fam = FAMILIES.get(breed.get("family", ""), {})
+    hay = (f"{breed.get('name', '')} {archetype_of(breed) if breed.get('family') in FAMILIES else ''} "
+           f"{fam.get('label', '')} {fam.get('category', '')}").lower()
+    words = hay.split()
+
+    def tok_ok(tok):
+        if tok in hay:
+            return True
+        return any(w.startswith(tok) or tok.startswith(w) for w in words if len(w) >= 3)
+
+    return all(tok_ok(tok) for tok in query.lower().split())
 
 
 # ================================================================ Hub window
@@ -228,6 +278,23 @@ try:
             p.setBrush(QColor(hill1))
             p.drawEllipse(-40, self.height() - 92, self.width() + 90, 220)
             p.end()
+
+    class _GalleryCard(QFrame):
+        """Gallery card with hover portrait swap via native enter/leave
+        events (no event filters — filtering during reparenting crashes)."""
+        _portrait_label = None
+        _pm_idle = None
+        _pm_hover = None
+
+        def enterEvent(self, e):
+            if self._portrait_label is not None and self._pm_hover is not None:
+                self._portrait_label.setPixmap(self._pm_hover)
+            super().enterEvent(e)
+
+        def leaveEvent(self, e):
+            if self._portrait_label is not None and self._pm_idle is not None:
+                self._portrait_label.setPixmap(self._pm_idle)
+            super().leaveEvent(e)
 
     class CompanionHub(QDialog):
         def dragEnterEvent(self, e):
@@ -376,6 +443,15 @@ try:
                 self._move_indicator(idx, animate=True)
                 return
             from PyQt6.QtCore import QSequentialAnimationGroup
+            # keep the nav highlight in sync for programmatic switches too
+            if getattr(self, "_nav_buttons", None) and idx < len(self._nav_buttons):
+                for _i, _b in enumerate(self._nav_buttons):
+                    _b.setChecked(_i == idx)
+            # (re)install the fade effect; cleared again when the fade ends —
+            # a lingering QGraphicsOpacityEffect misplaces the page in
+            # widget grabs and can offset compositing at scaled DPRs.
+            self._page_effect.setOpacity(1.0)
+            self.stack.setGraphicsEffect(self._page_effect)
             fade_out = QPropertyAnimation(self._page_effect, b"opacity", self)
             fade_out.setDuration(80); fade_out.setStartValue(1.0); fade_out.setEndValue(0.0)
             fade_in = QPropertyAnimation(self._page_effect, b"opacity", self)
@@ -385,7 +461,12 @@ try:
             group.addAnimation(fade_out); group.addAnimation(fade_in)
             def _swap():
                 self.stack.setCurrentIndex(idx)
+            def _cleanup():
+                self._page_effect.setOpacity(1.0)
+                self.stack.setGraphicsEffect(None)
+                group.deleteLater()
             fade_out.finished.connect(_swap)
+            group.finished.connect(_cleanup)
             group.start()
             self._move_indicator(idx, animate=True)
 
@@ -701,6 +782,13 @@ try:
                 if pet.perform_trick(key):
                     return f"✨ {TRICKS[key][0]}!"
                 return offline_reply(cmd, pet)
+            if kind == "species_action":
+                pet.perform_species_action(cmd["arg"])
+                _labels = {"mini_roar": "ROAR! 🦁", "stalk": "prowling… 🐾",
+                           "jaw_chomp": "chomp! 🐊", "bask": "basking in the warm spot ☀️",
+                           "hover": "wheee — hovering! 🪽", "breath_puff": "puff! ✨",
+                           "swim": "swim spin! 🌀"}
+                return _labels.get(cmd["arg"], "✨")
             if kind == "pet":
                 pet.brain.react_petted(); pet.hearts(4); pet._bond_gain("pet")
                 return "♥ hehe~"
@@ -727,34 +815,257 @@ try:
             self.chat_list.setItemWidget(item, row)
             self.chat_list.scrollToBottom()
 
-        # -------------------------------------------------------------- My Pets
+        # -------------------------------------------------------------- Adopt gallery
         def _build_pets(self):
             page = QWidget(); lay = QVBoxLayout(page); lay.setContentsMargins(18, 18, 18, 18); lay.setSpacing(10)
-            lay.addWidget(QLabel("My Pets & Adopt", objectName="h1"))
+            lay.addWidget(QLabel("Adopt & Species Gallery", objectName="h1"))
+            lay.addWidget(QLabel("Featured companions", objectName="h2"))
+            # compact spotlight row: 5 cards sized to fit even the hub's
+            # minimum width (5*146 + 4*8 = 762 <= content width at min size)
+            feat_host = QWidget(); feat_row = QHBoxLayout(feat_host); feat_row.setSpacing(8)
+            feat_row.setContentsMargins(0, 0, 0, 0)
+            self._featured_cards = []
+            for bid in FEATURED_BREEDS:
+                card = self._breed_card(BREED_BY_ID[bid], featured=True)
+                if card is not None:
+                    feat_row.addWidget(card)
+                    self._watch_card(card)
+                    self._featured_cards.append(card)
+            feat_row.addStretch(1)
+            lay.addWidget(feat_host)
+
             row = QHBoxLayout()
-            self.pet_search = QLineEdit(); self.pet_search.setPlaceholderText("Search pets…")
-            self.pet_search.textChanged.connect(lambda _t: self.refresh_pets())
+            self.pet_search = QLineEdit(); self.pet_search.setPlaceholderText("Search species… try “white tiger”, “gator”, “dragon”")
+            self.pet_search.textChanged.connect(lambda _t: self._refresh_catalog())
             row.addWidget(self.pet_search, 1)
-            self._filter_group = QButtonGroup(self); self._filter_group.setExclusive(True)
-            self._filter = "All"
-            for i, cat in enumerate(["All"] + ["Dogs", "Cats", "Farm Animals", "Wild Animals", "Small Pets", "Birds"]):
-                b = QPushButton(cat); b.setObjectName("pillBtn"); b.setCheckable(True)
-                b.clicked.connect(lambda _=False, c=cat: setattr(self, "_filter", c) or self.refresh_pets())
-                self._filter_group.addButton(b, i); row.addWidget(b)
-            adopt = QPushButton("➕ Adopt a pet"); adopt.setObjectName("primaryBtn")
+            adopt = QPushButton("Adopt via Creator"); adopt.setObjectName("primaryBtn")
+            try:
+                from .icons import set_button_icon as _sbi
+                _sbi(adopt, "plus", 16, "#FFFFFF")
+            except Exception:
+                pass
             adopt.clicked.connect(lambda: self.manager.open_creator(None))
             row.addWidget(adopt)
             lay.addLayout(row)
+
+            # two rows of filter pills so all ten fit at minimum hub width
+            self._filter_group = QButtonGroup(self); self._filter_group.setExclusive(True)
+            self._filter = "All"
+            _pill_icons = {"All": "paw", "Featured": "sparkles", "Big Cats": "search",
+                           "Reptiles & Dinos": "moon", "Mythical": "sparkles", "Aquatic": "ball",
+                           "Dogs": "paw", "Cats": "heart", "Wild & Farm": "paw", "Sprite Packs": "palette"}
+            for _row_i, row_cats in enumerate((GALLERY_FILTERS[:5], GALLERY_FILTERS[5:])):
+                pills = QHBoxLayout(); pills.setSpacing(6)
+                for cat in row_cats:
+                    b = QPushButton(cat); b.setObjectName("pillBtn"); b.setCheckable(True)
+                    try:
+                        from .icons import set_button_icon as _sbi2
+                        _sbi2(b, _pill_icons.get(cat, "paw"), 14, "#6DA34D")
+                    except Exception:
+                        pass
+                    b.clicked.connect(lambda _=False, c=cat: self._set_filter(c))
+                    self._filter_group.addButton(b, len(self._filter_group.buttons()))
+                    pills.addWidget(b)
+                pills.addStretch(1)
+                lay.addLayout(pills)
+
             scroll = QScrollArea(); scroll.setWidgetResizable(True)
+            host = QWidget(); host_lay = QVBoxLayout(host); host_lay.setSpacing(12)
+            host_lay.addWidget(QLabel("Your companions", objectName="h2"))
             self.pets_grid_host = QWidget()
-            self.pets_grid = QGridLayout(self.pets_grid_host)
-            self.pets_grid.setSpacing(12)
-            scroll.setWidget(self.pets_grid_host)
+            self.pets_grid = QGridLayout(self.pets_grid_host); self.pets_grid.setSpacing(12)
+            self.pets_grid.setColumnStretch(3, 1)  # slack to trailing col, cards stay left
+            host_lay.addWidget(self.pets_grid_host)
+            self._catalog_title = QLabel("Adopt a companion", objectName="h2")
+            host_lay.addWidget(self._catalog_title)
+            self.catalog_grid_host = QWidget()
+            self.catalog_grid = QGridLayout(self.catalog_grid_host); self.catalog_grid.setSpacing(12)
+            self.catalog_grid.setColumnStretch(3, 1)
+            host_lay.addWidget(self.catalog_grid_host)
+            host_lay.addStretch(1)
+            scroll.setWidget(host)
             lay.addWidget(scroll, 1)
             return page
 
+        def _set_filter(self, cat):
+            self._filter = cat
+            self._catalog_title.setText(
+                "Sprite packs" if cat == "Sprite Packs" else "Adopt a companion")
+            self._refresh_catalog()
+
+        def _clear_grid(self, grid):
+            while grid.count():
+                item = grid.takeAt(0)
+                w = item.widget()
+                if w is not None:
+                    w.hide(); w.setParent(None); w.deleteLater()
+
+        def _portrait(self, breed, cfg=None):
+            cfg = cfg or {}
+            key = (breed["id"], cfg.get("sprite_pack", ""), cfg.get("style", ""),
+                   cfg.get("fur", ""), cfg.get("belly", ""), cfg.get("eye", ""),
+                   cfg.get("pattern", ""), cfg.get("eyes", ""), cfg.get("accessory", ""))
+            if key in _PORTRAIT_CACHE:
+                return _PORTRAIT_CACHE[key]
+            pack = self.manager.get_sprite_pack(cfg.get("sprite_pack")) \
+                if hasattr(self.manager, "get_sprite_pack") and cfg.get("sprite_pack") else None
+            if pack is not None:
+                pm = pack.frame("idle", 0, 1)
+            else:
+                pm = render_pixmap(breed, cfg, state="idle", t=0.8, w=200, h=157)
+            if pm is None:
+                pm = render_pixmap(breed, cfg, state="idle", t=0.8, w=200, h=157)
+            try:
+                hover = (pack.frame("walk", 0.2, 1) if pack is not None else
+                         render_pixmap(breed, cfg, state="walk", t=0.35, w=200, h=157))
+            except Exception:
+                hover = pm
+            if hover is None:
+                hover = pm
+            _PORTRAIT_CACHE[key] = (pm, hover)
+            return pm, hover
+
+        def _make_card(self, breed, title, subtitle, badge, buttons, width=216, stack_buttons=False, cfg=None):
+            f = _GalleryCard(); f.setObjectName("card"); f.setFixedWidth(width)
+            f.setProperty("breed_id", breed["id"])
+            vl = QVBoxLayout(f); vl.setContentsMargins(12, 12, 12, 12); vl.setSpacing(6)
+            pm_idle, pm_hover = self._portrait(breed, cfg or {})
+            _pw = width - 24
+            if pm_idle is not None and pm_idle.width() > _pw:
+                pm_idle = pm_idle.scaled(_pw, _pw, Qt.AspectRatioMode.KeepAspectRatio,
+                                         Qt.TransformationMode.SmoothTransformation)
+            if pm_hover is not None and pm_hover.width() > _pw:
+                pm_hover = pm_hover.scaled(_pw, _pw, Qt.AspectRatioMode.KeepAspectRatio,
+                                           Qt.TransformationMode.SmoothTransformation)
+            lbl = QLabel(); lbl.setPixmap(pm_idle); lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            f._portrait_label = lbl; f._pm_idle = pm_idle; f._pm_hover = pm_hover
+            # NOTE: never install event filters on these cards before they are
+            # laid out — hover swap is native to _GalleryCard (enter/leave).
+            vl.addWidget(lbl)
+            vl.addWidget(QLabel(f"<b>{title}</b>"))
+            badge_lbl = QLabel(badge); badge_lbl.setObjectName("badge")
+            vl.addWidget(badge_lbl)
+            sub_lbl = QLabel(subtitle, objectName="hint"); sub_lbl.setWordWrap(True)
+            vl.addWidget(sub_lbl)
+            brow = QVBoxLayout() if stack_buttons else QHBoxLayout()
+            brow.setSpacing(6)
+            for label, fn, primary in buttons:
+                b = QPushButton(label); b.setObjectName("primaryBtn" if primary else "pillBtn")
+                b.clicked.connect(fn); brow.addWidget(b)
+            vl.addLayout(brow)
+            return f
+
+        def _breed_card(self, breed, featured=False):
+            arch = archetype_of(breed)
+            traits = breed.get("traits", {})
+            top = ", ".join(k.capitalize() for k, _v in
+                            sorted(traits.items(), key=lambda kv: -kv[1])[:2]) if traits else ""
+            def do_adopt(b=breed):
+                mgr = self.manager
+                if hasattr(mgr, "quick_adopt"):
+                    mgr.quick_adopt(b["id"])
+                self.refresh_pets()
+            def do_customize(b=breed):
+                self.manager.open_creator(None, initial_breed_id=b["id"])
+            if featured:
+                # compact spotlight card: top trait only, buttons stacked
+                _top1 = top.split(",")[0] if top else arch
+                return self._make_card(
+                    breed, breed["name"], _top1, arch,
+                    [("Adopt", do_adopt, True), ("Customize", do_customize, False)],
+                    width=146, stack_buttons=True)
+            return self._make_card(
+                breed, breed["name"], f"{arch} · {top}" if top else arch, arch,
+                [("Adopt", do_adopt, True), ("Customize", do_customize, False)])
+
+        def _pack_card(self, pack):
+            f = _GalleryCard(); f.setObjectName("card"); f.setFixedWidth(216)
+            f.setProperty("breed_id", pack.id)
+            vl = QVBoxLayout(f); vl.setContentsMargins(12, 12, 12, 12); vl.setSpacing(6)
+            pm = pack.frame("idle", 0, 1)
+            lbl = QLabel()
+            if pm is not None:
+                lbl.setPixmap(pm.scaled(120, 120, Qt.AspectRatioMode.KeepAspectRatio,
+                                        Qt.TransformationMode.SmoothTransformation))
+            f._portrait_label = lbl; f._pm_idle = lbl.pixmap(); f._pm_hover = lbl.pixmap()
+            vl.addWidget(lbl)
+            vl.addWidget(QLabel(f"<b>{pack.name}</b>"))
+            vl.addWidget(QLabel("Sprite Pack", objectName="badge"))
+            use = QPushButton("Use on active pet"); use.setObjectName("primaryBtn")
+            use.clicked.connect(lambda _=False, pid=pack.id: self._apply_sprite_pack(pid))
+            vl.addWidget(use)
+            return f
+
+        def _apply_sprite_pack(self, pack_id):
+            pet = self._active_pet or (self._pets()[0] if self._pets() else None)
+            if pet is None:
+                self.manager.open_creator(None)
+                return
+            pet.cfg["sprite_pack"] = pack_id
+            pet.update()
+            if hasattr(self.manager, "toast"):
+                self.manager.toast("Sprite pack applied", f"{pet.name} is rocking {pack_id}! 🎨")
+
+        def _watch_card(self, card):
+            return card  # hover swap is native to _GalleryCard (no filters)
+
+        def _refresh_catalog(self):
+            if not hasattr(self, "catalog_grid"):
+                return
+            self._clear_grid(self.catalog_grid)
+            q = (self.pet_search.text() or "") if hasattr(self, "pet_search") else ""
+            col = 0
+            if self._filter == "Sprite Packs":
+                for pack in (getattr(self.manager, "sprite_packs", {}) or {}).values():
+                    if q and not breed_matches({"name": pack.name, "family": "sprite"}, q):
+                        continue
+                    _pc = self._pack_card(pack)
+                    self.catalog_grid.addWidget(_pc, col // 3, col % 3)
+                    self._watch_card(_pc)
+                    col += 1
+            else:
+                for breed in BREEDS:
+                    if self._filter == "Featured":
+                        if breed["id"] not in FEATURED_BREEDS:
+                            continue
+                    elif self._filter != "All":
+                        if filter_key_for_breed(breed) != self._filter:
+                            continue
+                    if not breed_matches(breed, q):
+                        continue
+                    _bc = self._breed_card(breed)
+                    self.catalog_grid.addWidget(_bc, col // 3, col % 3)
+                    self._watch_card(_bc)
+                    col += 1
+            if col == 0:
+                self.catalog_grid.addWidget(QLabel("No companions match — try another search 🐾"), 0, 0)
+
+        def _refresh_owned(self):
+            if not hasattr(self, "pets_grid"):
+                return
+            self._clear_grid(self.pets_grid)
+            q = (self.pet_search.text().lower() if hasattr(self, "pet_search") else "")
+            col = 0
+            for pet in self._pets():
+                if q and q not in pet.name.lower() and q not in pet.breed["name"].lower():
+                    continue
+                arch = archetype_of(pet.breed)
+                card = self._make_card(
+                    pet.breed, pet.name,
+                    f"{pet.breed['name']} · Bond Lv {pet.bond.level} · {pet.brain.personality}",
+                    arch,
+                    [("Edit", lambda p=pet: self.manager.open_creator(p), False),
+                     ("Call", lambda p=pet: p.call_pet(), False),
+                     ("Journal", lambda p=pet: self.manager.open_journal(p) if hasattr(self.manager, "open_journal") else p.open_journal(), False),
+                     ("Release", lambda p=pet: self._release_from_grid(p), False)],
+                    cfg=getattr(pet, "cfg", {}))
+                self.pets_grid.addWidget(card, col // 3, col % 3)
+                self._watch_card(card)
+                col += 1
+            if col == 0:
+                self.pets_grid.addWidget(QLabel("No companions yet — adopt one below 🐾"), 0, 0)
+
         def refresh_pets(self):
-            # combo (companion view)
             if hasattr(self, "pet_combo"):
                 cur = self.pet_combo.currentData()
                 self.pet_combo.blockSignals(True); self.pet_combo.clear()
@@ -764,43 +1075,8 @@ try:
                     idx = self.pet_combo.findData(cur)
                     if idx >= 0: self.pet_combo.setCurrentIndex(idx)
                 self.pet_combo.blockSignals(False)
-            if not hasattr(self, "pets_grid"):
-                return
-            while self.pets_grid.count():
-                item = self.pets_grid.takeAt(0)
-                w = item.widget()
-                if w is not None:
-                    w.deleteLater()
-            q = (self.pet_search.text() or "").lower() if hasattr(self, "pet_search") else ""
-            col = 0
-            for pet in self._pets():
-                cat = FAMILIES[pet.breed["family"]]["category"]
-                if self._filter != "All" and cat != self._filter:
-                    continue
-                if q and q not in pet.name.lower() and q not in pet.breed["name"].lower():
-                    continue
-                f = QFrame(); f.setObjectName("card")
-                vl = QVBoxLayout(f); vl.setContentsMargins(12, 12, 12, 12)
-                pm = render_pixmap(pet.breed, pet.cfg, state="idle", t=0.8, w=200, h=157) \
-                    if not pet.cfg.get("sprite_pack") else \
-                    (self.manager.get_sprite_pack(pet.cfg.get("sprite_pack")).frame("idle", 0, 1)
-                     if self.manager.get_sprite_pack(pet.cfg.get("sprite_pack")) else render_pixmap(pet.breed, pet.cfg, state="idle", t=0.8, w=200, h=157))
-                lbl = QLabel(); lbl.setPixmap(pm); lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                vl.addWidget(lbl)
-                vl.addWidget(QLabel(f"<b>{pet.name}</b> · {pet.breed['name']}"))
-                vl.addWidget(QLabel(f"Bond Lv {pet.bond.level} · {pet.brain.personality}", objectName="hint"))
-                brow = QHBoxLayout()
-                for label, fn in [("Edit", lambda p=pet: self.manager.open_creator(p)),
-                                  ("Call", lambda p=pet: p.call_pet()),
-                                  ("Journal", lambda p=pet: self.manager.open_journal(p) if hasattr(self.manager, "open_journal") else p.open_journal()),
-                                  ("Release", lambda p=pet: self._release_from_grid(p))]:
-                    b = QPushButton(label); b.setObjectName("pillBtn")
-                    b.clicked.connect(fn); brow.addWidget(b)
-                vl.addLayout(brow)
-                self.pets_grid.addWidget(f, col // 3, col % 3)
-                col += 1
-            if col == 0:
-                self.pets_grid.addWidget(QLabel("No pets match — try Adopt 🐾"), 0, 0)
+            self._refresh_owned()
+            self._refresh_catalog()
 
         def _release_from_grid(self, pet):
             self.manager.remove_pet(pet)

@@ -11,7 +11,7 @@ from PyQt6.QtCore import Qt, QRectF, QTimer, QPoint, QPointF
 from PyQt6.QtGui import QBrush, QColor, QCursor, QFont, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QApplication, QMenu, QWidget
 
-from .data import BREED_BY_ID, FAMILIES, FOOD_ICONS, TOY_ICONS
+from .data import BREED_BY_ID, FAMILIES, FOOD_ICONS, TOY_ICONS, signature_actions
 from .behavior import PetBrain
 from .bubbles import SpeechBubbleWindow
 from .ledges import is_occluded, nearest_ledge, rapid_move, usable_ledges
@@ -454,10 +454,19 @@ class PetWindow(QWidget):
                                   bounds_provider=_all_screen_bounds)
 
     # ------------------------------------------------------------ mini HUD
+    def perform_species_action(self, state):
+        self.brain.set_state(state)
+        self._on_enter_state(state, None)
+        return True
+
     def _ensure_hud(self):
         if self._hud is None:
             self._hud = PetHUD()
             self._hud.on_action = self._hud_action
+            sig = signature_actions(self.breed)
+            if sig:
+                self._signature_state = sig[0][0]
+                self._hud.set_signature_action(sig[0][1], sig[0][2])
         return self._hud
 
     def _mood_emoji(self):
@@ -510,6 +519,10 @@ class PetWindow(QWidget):
                 self.say(f"{FAMILIES[self.breed['family']]['sound']} ♥", 1.6)
         elif key == "journal":
             self.open_journal()
+        elif key == "signature":
+            st = getattr(self, "_signature_state", None)
+            if st:
+                self.perform_species_action(st)
         elif key == "gif":
             self.capture_gif()
         elif key == "customize":
@@ -712,6 +725,9 @@ class PetWindow(QWidget):
             self.particles.crumbs(2); self._crumb_at = now + 0.35
         if st == "petted" and self.rng.random() < dt * 0.7:
             self.particles.notes(1)
+        if FAMILIES[self.breed["family"]].get("body") == "aquatic" \
+                and st in ("swim", "walk", "idle") and self.rng.random() < dt * 1.1:
+            self.particles.bubbles(1, x=0.84, y=0.5)
         # seasonal ambient particles (toggleable in Settings)
         seasonal_on = True
         if self.manager is not None and hasattr(self.manager, "settings"):
@@ -909,7 +925,7 @@ class PetWindow(QWidget):
 
     def _on_enter_state(self, state, other=None):
         fam = FAMILIES[self.breed["family"]]
-        if state in ("walk", "run"):
+        if state in ("walk", "run", "swim"):
             self.wander_target = self._pick_wander(state == "run")
         elif state == "follow_cursor":
             self.wander_target = None
@@ -941,6 +957,19 @@ class PetWindow(QWidget):
             self.play_sound("eat")
         elif state in ("annoyed", "picked"):
             self.sweat(2)
+        elif state == "mini_roar":
+            self.particles.ring(0.74, 0.38, color="#E8A33D")
+            self.particles.ring(0.8, 0.34, color="#E8735A")
+            self.play_sound("roar")
+        elif state == "jaw_chomp":
+            self.play_sound("snap")
+        elif state == "breath_puff":
+            _elem = {"ice_dragon": "#BFE8FF", "baby_dragon": "#FF9E5E",
+                     "phoenix": "#FFC46B", "kitsune": "#F5B7CD"}.get(self.breed["id"], "#FFB37A")
+            self.particles.puff(0.82, 0.58, color=_elem, n=7)
+            self.play_sound("excited")
+        elif state == "hover":
+            self.sparkles(2)
         elif state == "wall_climb":
             c = self.center()
             ledge = nearest_ledge(self._ledges(), c.x(), c.y())
@@ -1012,6 +1041,9 @@ class PetWindow(QWidget):
             if ledge is not None:
                 mount_x = max(ledge.x, min(max(ledge.x, ledge.right - self.width() + 1), self._xf))
                 return QPointF(mount_x, ledge.y - self.height() + 1)
+        if st == "stalk":
+            c = QCursor.pos()
+            return QPointF(c.x() - self.width() / 2, self.ground_y())
         if st == "laser_chase":
             laser = self._laser_pos()
             if laser is not None:
@@ -1044,7 +1076,7 @@ class PetWindow(QWidget):
         if self.target_item is not None and (st in ("chase_toy",) or self._seeking()):
             ic = self.target_item.center()
             return QPointF(ic.x() - self.width() / 2, ic.y() - self.height() / 2 + 6)
-        if self.wander_target is not None and st in ("walk", "run"):
+        if self.wander_target is not None and st in ("walk", "run", "swim", "stalk"):
             return self.wander_target
         return None
 
@@ -1095,6 +1127,7 @@ class PetWindow(QWidget):
         base = 55 * FAMILIES[self.breed["family"]]["gait"] * speed_cfg
         if st in ("run", "chase_toy"): base *= 2.6
         elif st == "walk" or self._seeking(): base *= 1.35
+        if st == "stalk": base *= 0.55  # low predatory prowl
         if st in ("perch_walk", "perch_sleep") and not self._perched:
             base *= 2.3  # purposeful climb toward the ledge
             self.brain.state_left = max(self.brain.state_left, 1.2)
@@ -1141,7 +1174,7 @@ class PetWindow(QWidget):
                 elif dx < -4: self.facing = -1
                 self.grounded = abs(self._yf - ground) < 3
             else:
-                if st in ("walk", "run"): self.brain.state_left = min(self.brain.state_left, 0.05)
+                if st in ("walk", "run", "swim"): self.brain.state_left = min(self.brain.state_left, 0.05)
                 if st in ("perch_walk", "perch_sleep") and not self._perched:
                     self._perched = True
                     ledge = self._ledge_by_hwnd(self._perch_hwnd) or self._perch_rect
@@ -1423,6 +1456,11 @@ class PetWindow(QWidget):
             act = tricks_menu.addAction(f"{emoji} {label}" + ("" if unlocked else f"  🔒 Bond Lv {req}"))
             act.setEnabled(unlocked)
             act.triggered.connect(lambda _=False, k=key: self.perform_trick(k))
+        sig_actions = signature_actions(self.breed)
+        if sig_actions:
+            sig_menu = m.addMenu("✨ Species actions")
+            for _st, _label, _ic in sig_actions:
+                sig_menu.addAction(_label, lambda _=False, s=_st: self.perform_species_action(s))
         m.addAction("📖 Pet Journal", self.open_journal)
         m.addSeparator()
         m.addAction("🎨 Customize…", lambda: self.manager.open_creator(self) if self.manager else None)

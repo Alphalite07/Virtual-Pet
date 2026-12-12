@@ -6,6 +6,12 @@
 
 ![Companion Hub](docs/hub_preview.png) · [Rig filmstrip](docs/rig_filmstrip.png)
 
+![Exotic roster — big cats, reptiles, dragons, aquatic & mythical](docs/exotic_showcase.png)
+
+![Exotic motion filmstrip](docs/exotic_filmstrip.png)
+
+![Adopt gallery & Studio Customizer (light/dark)](docs/adopt_studio_preview.png)
+
 Pick almost any animal, name it, customise it — then watch it roam your
 desktop: eating, sleeping, playing, perching on your windows, chasing a
 laser pointer, keeping you company during focus sessions, and growing
@@ -43,6 +49,7 @@ persists between runs (`%APPDATA%\VPet\VPet\pets.json` on Windows).
 | Call by name | Pet menu or tray → pet → Call |
 | Sleep / Wake | Pet menu |
 | Tricks | Pet menu → **Tricks** (unlocked by bond level) |
+| Species signature move | Mini-HUD signature pill, right-click → **Species actions**, Hub chat (*“roar”*, *“chomp”*, *“prowl”*, *“breath fire”*) or the command palette — big cats prowl/roar, reptiles chomp/bask, dragons hover/breathe puffs, aquatic friends swim-spin |
 | Photo | Pet menu → saves a PNG to `~/Pictures/VPet/` |
 | Journal | Pet menu or tray → **Pet Journal** — portrait, bond progress, keepsakes, milestones |
 | Customize | Pet menu → **Customize…** (or tray → Add a pet) |
@@ -75,8 +82,15 @@ hairline borders, sage-green accents:
    *“how are you?”*, *“summon a fox”*. Free-form chat can optionally
    use your own OpenAI-compatible/Ollama endpoint (Settings, off by
    default; commands always run locally).
-2. **🐾 My Pets & Adopt** — visual card gallery with search, category
-   filter pills, and spawn/edit/call/release per pet.
+2. **🐾 My Pets & Adopt** — the Adopt & Species Gallery: a **Featured
+   Companions** spotlight row (White Tiger, Alligator, Baby Dragon, Mini
+   Shark, Kitsune), filter pills with custom SVG icons — *All · Featured ·
+   Big Cats · Reptiles & Dinos · Mythical · Aquatic · Dogs · Cats ·
+   Wild & Farm · Sprite Packs* — and instant fuzzy search (*“white tiger”*,
+   *“gator”*, *“dragon”*, *“shark”*, *“kitsune”*). Cards carry archetype
+   badges (Big Cat, Reptile, Mythical, Aquatic…), top trait tags, portraits
+   that animate on hover (zero idle CPU cost), and one-click **Adopt** /
+   **Customize**. Your own companions get Edit/Call/Journal/Release cards.
 3. **🍅 Focus Studio** — presets, custom timer, pause/stop, session
    streaks (see below).
 4. **📖 Journal & Wardrobe** — bond progress, unlocked tricks &
@@ -101,17 +115,34 @@ cats kneading, dogs chasing their tails, and birds ruffling. A capped
 particle layer adds hearts/notes, crumbs, soap bubbles, confetti on
 level-ups, and `!`/`?` pops when startled.
 
-## The Pet Creator
+## The Pet Creator (Studio Customizer)
 
-* **75 breeds / 33 families** — dogs, cats, farm, wild, small pets, birds.
+* **99 breeds / 41 families** — dogs, cats, farm, wild, small pets, birds,
+  plus the exotic roster: big cats (tigers, lion, panther, cheetah),
+  reptiles & a mini T. rex, mythical dragons/phoenix/kitsune, and aquatic
+  shark/axolotl/koi/sea otter.
 * Name, personality (Playful, Lazy, Shy, Curious, Energetic, Affectionate,
   Mischievous, Calm, Clingy), optional gender.
-* Fur/feather/skin, belly, eye and accessory colours; 12 patterns
-  (spots, saddle, calico, merle, rosettes…); fluffy-coat toggle.
+* Fur/feather/skin, belly, eye and accessory colours with one-click palette
+  presets (**White Tiger Frost**, **Bengal Flame**, **Obsidian Panther**,
+  **Emerald Gator**, **Crimson Dragon**, **Glacier Ice**,
+  **Sakura Axolotl**, **Golden Lion**) above the manual pickers; 19
+  patterns/markings — including clipped cel-shaded `stripes_curved`,
+  `rosettes`, `plates` (scutes & belly plates), `mask` (bandit mask),
+  `sheen` (panther sheen) and `koi_patches` — plus an **Eye Style** picker
+  (Auto species, Round Glossy, Feline Slit, Reptile Ridge, Chibi Sparkle)
+  and a fluffy-coat toggle. Eye style & pattern persist with your pet.
 * Accessories: collar, bow, hat, flower, bandana, sweater, glasses —
   plus bond-unlocked **scarf, headphones, crown, wizard hat**.
-* Size/speed sliders, randomize, cartoon/kawaii/pixel/realistic styles,
-  live animated preview (idle/walk/eat/sleep/play/petted).
+* Size/speed sliders, randomize, cartoon/kawaii/pixel/realistic styles.
+* A large preview stage with a soft time-of-day backdrop synced to your
+  clock and a grounded shadow; always-available **Idle / Walk / Sleep /
+  Happy** previews plus species-exclusive buttons (**Prowl/Roar** for big
+  cats, **Chomp/Bask** for reptiles, **Hover/Breath Puff** for mythical
+  dragons, **Swim** for aquatic friends).
+* **Import GIF / APNG / PNG / Shimeji sprite packs** — button or just
+  drag image files onto the window; the pack is added and selected
+  (see Custom sprite packs below).
 * **Custom requests**: type *"a fluffy white Samoyed puppy"* or
   *"a tiny orange kitten"* and the generator maps it to the closest breed
   with matching overrides. Unknown animals fall back gracefully.
@@ -219,7 +250,7 @@ just `requirements.txt`.
 ```
 main.py               entry point
 vpet/
-  data.py             33 families + 75 breeds, foods, toys, personalities
+  data.py             41 families + 99 breeds, foods, toys, personalities
   behavior.py         needs/personality brain (pure Python, unit-tested)
   renderer.py         procedural articulated pet painter (all animation)
   pet_window.py       transparent pet windows: perching, laser, focus,
@@ -249,7 +280,7 @@ vpet/
   palette.py          floating quick-command palette (Ctrl+Shift+Space)
 scripts/build_exe.py  icon generator + PyInstaller driver
 asset/packs/          4 bundled sprite packs (chibi_corgi/calico/fox, pixel_slime)
-tests/                112 tests across all phases, passes & milestones
+tests/                123 tests across all phases, passes, milestones & exotic stages
 ```
 
 **Adding a breed** = one row in `BREEDS`. **Adding a species** = one
@@ -277,7 +308,7 @@ pip install -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-112 tests cover the breed library, brain determinism, persistence &
+123 tests cover the breed library, brain determinism, persistence &
 migration, multi-monitor clamping, ledge filtering/occlusion, toy
 physics, laser rising-edge, audio WAV validity, focus lifecycle, bond
 cooldowns/unlocks, sprite packs (incl. animated GIF/Shimeji import),
@@ -286,4 +317,6 @@ behaviour, Companion Hub chat parsing, spring convergence, particle
 caps, micro-state bounds, rig FK/pose blending, SVG icons, frameless
 Hub chrome, diorama phases, progress rings, command palette, cowork
 privacy invariants, soundscape loop seamlessness, to-dos, furniture
-navigation, and cross-feature integration scenarios.
+navigation, cross-feature integration scenarios, exotic rigs/patterns/
+eye styles, Adopt-gallery filtering & fuzzy search, Studio Customizer
+presets/preview buttons, and signature actions via HUD, chat & palette.

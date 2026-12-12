@@ -39,6 +39,11 @@ _PROFILES = {
     "howl":     [(392, 392, .35, .05, "warm"), (330, 300, .45, 0, "warm")],
     "cluck":    [(750, 950, .06, .03, "pop"), (700, 900, .06, .03, "pop"), (760, 980, .09, 0, "pop")],
     "quack":    [(300, 220, .13, 0, "pop")],
+    "chuff":    [(0, 0, .16, .06, "noise"), (0, 0, .20, 0, "noise")],
+    "roar":     [(190, 95, .42, .05, "warm")],
+    "rumble":   [(58, 52, .5, 0, "purr")],
+    "snap":     [(900, 300, .05, .04, "pop"), (0, 0, .05, 0, "noise")],
+    "bloop":    [(320, 720, .12, .05, "warm"), (380, 760, .14, 0, "warm")],
 }
 
 FAMILY_SOUNDS = {
@@ -50,8 +55,11 @@ FAMILY_SOUNDS = {
     "monkey": "squeak", "hamster": "squeak", "guineapig": "squeak", "ferret": "trill",
     "hedgehog": "squeak", "chinchilla": "chirp", "squirrel": "chirp",
     "mouse": "squeak", "rat": "squeak", "parrot": "squawk", "owl": "honk", "crow": "squawk",
+    "bigcat": "chuff", "reptile": "rumble", "trex": "roar", "mythical": "purr",
+    "kitsune": "yip", "aquatic": "bloop", "frog": "pop",
 }
-MOOD_SOUNDS = {"eat": "munch", "drink": "slurp", "annoyed": "annoyed", "excited": "trill"}
+MOOD_SOUNDS = {"eat": "munch", "drink": "slurp", "annoyed": "annoyed", "excited": "trill",
+               "roar": "roar", "snap": "snap"}
 
 
 def _envelope(i, n, kind):

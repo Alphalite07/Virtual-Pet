@@ -179,6 +179,20 @@ def pose_for_state(state, t=0.0, phase=0.0, wag=0.0):
         pose["paw_f_near"] = (-18 - abs(math.sin(t * 9.0)) * 10, 0, 0)
         pose["paw_f_far"] = (-18 - abs(math.sin(t * 9.0 + math.pi)) * 10, 0, 0)
         pose["head"] = (math.sin(t * 9.0) * 2.5, 0, 1)
+    elif state == "stalk":
+        # predatory crouch: head low, front paws bent, hind coiled
+        pose["neck"] = (13, 0, 5); pose["head"] = (10, 0, 4)
+        pose["leg_f_near"] = (-16, 0, 0); pose["leg_f_far"] = (-16, 0, 0)
+        pose["paw_f_near"] = (22, 0, 0); pose["paw_f_far"] = (22, 0, 0)
+        pose["leg_b_near"] = (14, 0, 0); pose["leg_b_far"] = (14, 0, 0)
+        pose["hips"] = (0, 3, 0)
+    elif state == "mini_roar":
+        pose["neck"] = (-9, 0, -3); pose["head"] = (-8, 0, -3)
+        pose["leg_f_near"] = (-8, 0, 0); pose["leg_f_far"] = (-8, 0, 0)
+    elif state == "hover":
+        pose["leg_f_near"] = (18, 0, 0); pose["leg_f_far"] = (18, 0, 0)
+        pose["leg_b_near"] = (-20, 0, 0); pose["leg_b_far"] = (-20, 0, 0)
+        pose["head"] = (-4, 0, -2)
     elif state == "wall_climb":
         pose["leg_f_near"] = (-48, 0, 0); pose["leg_f_far"] = (-30, 0, 0)
         pose["leg_b_near"] = (44, 0, 0); pose["leg_b_far"] = (28, 0, 0)

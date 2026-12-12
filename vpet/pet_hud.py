@@ -94,6 +94,7 @@ try:
             lay.addLayout(grid)
 
             row = QHBoxLayout(); row.setSpacing(6)
+            self._action_row = row
             self.action_buttons = {}
             for key, label in self.ACTIONS:
                 b = QPushButton(label)
@@ -123,6 +124,23 @@ try:
                 f"QPushButton#pillBtn {{ background: {c['button']}; border: 1px solid {c['border']};"
                 f" border-radius: 12px; padding: 5px 9px; font-size: 11px; }}"
                 f"QPushButton#pillBtn:hover {{ background: {c['button_hover']}; }}")
+
+        def set_signature_action(self, label, icon_name="sparkles"):
+            """Species signature move button (Roar, Chomp, Swim Spin…)."""
+            if getattr(self, "_signature_btn", None) is not None:
+                self._signature_btn.deleteLater()
+            b = QPushButton(label)
+            b.setObjectName("pillBtn")
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            try:
+                from .icons import set_button_icon as _sbi
+                _sbi(b, icon_name, 15, "#6DA34D")
+            except Exception:
+                pass
+            b.clicked.connect(lambda _=False: self.on_action("signature") if self.on_action else None)
+            self._action_row.insertWidget(self._action_row.count(), b)
+            self._signature_btn = b
+            return b
 
         # ---------------------------------------------------------- data/visibility
         def refresh(self, name, mood_emoji, bond_level, stats, dark=False, laser_on=False):

@@ -155,6 +155,25 @@ class PetManager:
         self.save_all()
         return win
 
+    def quick_adopt(self, breed_id):
+        """1-click adopt from the gallery: sensible default name/personality."""
+        from .data import breed_traits as _bt
+        breed = BREED_BY_ID.get(breed_id)
+        if breed is None:
+            return None
+        traits = _bt(breed)
+        top = max(traits, key=lambda k: traits[k])
+        personality = {"energy": "energetic", "play": "playful", "social": "affectionate",
+                       "curious": "curious", "friend": "calm", "lazy": "lazy"}.get(top, "playful")
+        name = breed["name"].split("(")[0].strip()
+        rec = storage.new_pet_record(breed_id, name, personality, cfg={})
+        win = self.spawn_pet(rec)
+        if win is not None:
+            win.say(f"Hi! I'm {win.name}! ♥", 2.5)
+            if hasattr(self, "toast"):
+                self.toast(f"{win.name} joined the family! 🐾", f"{breed['name']} · {personality}")
+        return win
+
     def others_of(self, pet):
         return [p for p in self.pets if p is not pet and not p.isHidden()]
 

@@ -16,7 +16,8 @@ STATES = ["idle", "walk", "run", "sit", "sleep", "wake", "stretch", "jump",
           "special", "picked", "brushed", "bathed",
           "perch_walk", "perch_sleep", "laser_chase", "laser_crouch",
           "focus_buddy", "trick_roll", "trick_backflip", "zoomies", "gift_bring",
-          "yawn_stretch", "sneeze", "chase_tail", "ruffle", "wall_climb", "cowork_tap"]
+          "yawn_stretch", "sneeze", "chase_tail", "ruffle", "wall_climb", "cowork_tap",
+          "stalk", "mini_roar", "jaw_chomp", "bask", "hover", "breath_puff", "swim"]
 
 _DUR = {"idle": (3, 7), "walk": (2.5, 6), "run": (2, 4), "sit": (3, 6),
         "sleep": (14, 26), "stretch": (1.6, 2.2), "jump": (0.7, 1.1),
@@ -30,7 +31,9 @@ _DUR = {"idle": (3, 7), "walk": (2.5, 6), "run": (2, 4), "sit": (3, 6),
         "focus_buddy": (30, 60), "trick_roll": (1.6, 2.2), "trick_backflip": (1.2, 1.8),
         "zoomies": (2.5, 4), "gift_bring": (4, 7),
         "yawn_stretch": (2.2, 3.2), "sneeze": (0.9, 1.2),
-        "chase_tail": (2.0, 3.0), "ruffle": (1.4, 2.0), "wall_climb": (3, 5), "cowork_tap": (2, 4)}
+        "chase_tail": (2.0, 3.0), "ruffle": (1.4, 2.0), "wall_climb": (3, 5), "cowork_tap": (2, 4),
+        "stalk": (3, 5), "mini_roar": (1.6, 2.4), "jaw_chomp": (1.4, 2.2), "bask": (8, 14),
+        "hover": (2.5, 4), "breath_puff": (1.6, 2.4), "swim": (3, 6)}
 
 class PetBrain:
     def __init__(self, breed, personality="playful", rng=None, stats=None):
@@ -68,7 +71,7 @@ class PetBrain:
         if not math.isfinite(dt) or dt <= 0:
             return
         s, m = self.stats, self.family.get("metabolism", 1.0)
-        if self.state in ("sleep", "perch_sleep"):
+        if self.state in ("sleep", "perch_sleep", "bask"):
             s["energy"] = min(100, s["energy"] + dt * 3.2 / max(self.pers.get("lazy", 1), .4))
             s["sleepiness"] = max(0, s["sleepiness"] - dt * 3.2)
             s["hunger"] = max(0, s["hunger"] - dt * self.hunger_rate * 0.4)
@@ -216,6 +219,23 @@ class PetBrain:
             # window ledges; sleepy ones may nap up there
             w["perch_walk"] = 1.35 * (0.45 + self.eff("curious") + self.eff("play")) / 2
             w["wall_climb"] = 0.7 * self.eff("curious")
+        # species-rig exclusive beats
+        _body = self.family.get("body")
+        if _body == "bigcat":
+            w["stalk"] = 1.5 if (ctx.get("has_other") or (ctx.get("cursor_dist") or 9999) < 340) else 0.5
+            if s["happiness"] > 68:
+                w["mini_roar"] = 0.55
+        elif _body == "reptile":
+            w["jaw_chomp"] = 0.85
+            if s["sleepiness"] > 45 or s["energy"] < 35:
+                w["bask"] = 1.4
+        elif _body in ("mythical", "trex"):
+            if self.family.get("winged"):
+                w["hover"] = 0.9
+            w["breath_puff"] = 0.55
+        elif _body == "aquatic":
+            w["swim"] = 2.4
+            w["walk"] *= 0.35
             if s["sleepiness"] > 55 or s["energy"] < 30:
                 w["perch_sleep"] = 1.6 * self.pers.get("lazy", 1) * (0.5 + self.eff("curious"))
         tricks = [t for t in ctx.get("tricks", []) if t in STATES]

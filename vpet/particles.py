@@ -117,6 +117,16 @@ class ParticleSystem:
     def speedline(self, x=0.1, y=0.5):
         self.spawn("speed", x, y, vx=-.9, vy=0, life=0.28, size=self.rng.uniform(26, 44))
 
+    def ring(self, x=0.72, y=0.4, color="#7FB3D9"):
+        self.spawn("ring", x, y, vx=0, vy=-0.01, life=0.9, size=8, color=color)
+
+    def puff(self, x=0.8, y=0.58, color="#FFB37A", n=6):
+        for _ in range(n):
+            self.spawn("puff", x + self.rng.uniform(-.03, .03), y + self.rng.uniform(-.03, .03),
+                       vx=self.rng.uniform(.05, .22), vy=self.rng.uniform(-.08, -.01),
+                       life=self.rng.uniform(.6, 1.1), size=self.rng.uniform(5, 11),
+                       color=color, vr=self.rng.uniform(-40, 40))
+
     # ------------------------------------------------------------ simulation
     def update(self, dt):
         if dt <= 0:
@@ -214,6 +224,17 @@ class ParticleSystem:
             elif p.kind == "speed":
                 painter.setPen(QPen(QColor(255, 255, 255, alpha), 2.0))
                 painter.drawLine(QPointF(x - p.size, y), QPointF(x, y))
+            elif p.kind == "ring":
+                r = p.size + u * 30
+                painter.setPen(QPen(QColor(p.color), 2.0))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawEllipse(QPointF(x, y), r, r * 0.72)
+            elif p.kind == "puff":
+                c = QColor(p.color); c.setAlpha(int(alpha * 0.75))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(c))
+                r = p.size * (0.7 + u * 0.9)
+                painter.drawEllipse(QPointF(x, y), r, r * 0.8)
             elif p.kind == "snow":
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QBrush(QColor(255, 255, 255, alpha)))

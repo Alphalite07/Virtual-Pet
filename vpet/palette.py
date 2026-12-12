@@ -95,6 +95,11 @@ try:
                 add(f"Call {pet.name}", "", lambda p=pet: p.call_pet())
                 add(f"Open journal — {pet.name}", "", lambda p=pet: mgr.open_journal(p) if hasattr(mgr, "open_journal") else p.open_journal())
             add("Toggle laser pointer", "cats love this", lambda: mgr.toggle_laser(not mgr.laser_active()))
+            from .data import signature_actions as _sig_acts
+            for pet in pets:
+                for _st, _label, _ic in _sig_acts(pet.breed):
+                    add(f"{pet.name}: {_label}", "signature move",
+                        lambda p=pet, s=_st: p.perform_species_action(s))
             for mins in (15, 25, 45):
                 add(f"Start {mins}m focus", "pomodoro", lambda m=mins: mgr.start_focus(m))
             add("Pause/resume focus", "", lambda: mgr.toggle_focus_pause())

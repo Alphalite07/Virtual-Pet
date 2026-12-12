@@ -187,18 +187,93 @@ FAMILIES = {
                        metabolism=1.1, fly=True),
 }
 
+FAMILIES.update({
+    "bigcat":   dict(label="Big Cat", category="Wild Animals", body="bigcat", ear="pointy",
+                     tail="long", snout="cat", leg=0.42, head=1.08, gait=1.15,
+                     sound="*soft chuff*", foods=["Meat chunks", "Salmon flakes"],
+                     toys=["Ball", "Feather wand"], special="Predatory stalk & mini-roar",
+                     metabolism=0.95, fly=False, eyes="feline_slit"),
+    "reptile":  dict(label="Alligator", category="Wild Animals", body="reptile", ear="none",
+                     tail="long", snout="gator", leg=0.2, head=1.0, gait=0.6,
+                     sound="*low gator rumble*", foods=["Fish treat", "Meat chunks", "Salmon flakes"],
+                     toys=["Floating ring", "Ball"], special="Jaw chomp & sun-basking",
+                     metabolism=0.6, fly=False, eyes="reptile_ridge"),
+    "trex":     dict(label="Mini T-Rex", category="Wild Animals", body="trex", ear="none",
+                     tail="long", snout="gator", leg=0.3, head=1.25, gait=0.9,
+                     sound="*tiny roar!*", foods=["Meat chunks", "Treat biscuit"],
+                     toys=["Ball", "Stick"], special="Bouncy stomp & tiny arm waves",
+                     metabolism=0.9, fly=False, eyes="round_glossy"),
+    "mythical": dict(label="Baby Dragon", category="Wild Animals", body="mythical", ear="horn",
+                     tail="long", snout="dog", leg=0.3, head=1.15, gait=1.1,
+                     sound="*warm ember purr*", foods=["Apple slices", "Treat biscuit", "Berries"],
+                     toys=["Ball", "Shiny bell"], special="Wing hover & ember puff",
+                     metabolism=1.0, fly=True, eyes="reptile_ridge", winged=True),
+    "kitsune":  dict(label="Kitsune", category="Wild Animals", body="mythical", ear="pointy",
+                     tail="kitsune", snout="dog", leg=0.34, head=1.05, gait=1.2,
+                     sound="*soft yip*", foods=["Fish treat", "Berries", "Treat biscuit"],
+                     toys=["Feather wand", "Ball"], special="Fanned triple-tail sway",
+                     metabolism=0.95, fly=False, eyes="feline_slit", winged=False),
+    "aquatic":  dict(label="Aquatic", category="Wild Animals", body="aquatic", ear="none",
+                     tail="fin", snout="round", leg=0.16, head=1.05, gait=1.0,
+                     sound="*bloop bloop*", foods=["Fish treat", "Salmon flakes", "Seeds"],
+                     toys=["Floating ring", "Ball"], special="Sinusoidal swim glide",
+                     metabolism=0.9, fly=False, eyes="chibi_sparkle"),
+})
+
 CATEGORIES = ["Dogs", "Cats", "Farm Animals", "Wild Animals", "Small Pets", "Birds"]
+
+FEATURED_BREEDS = ["white_tiger", "alligator", "baby_dragon", "mini_shark", "kitsune"]
+
+
+def archetype_of(breed):
+    """Gallery archetype badge for a breed dict."""
+    fam = FAMILIES[breed["family"]]
+    body = fam.get("body")
+    if body == "bigcat":
+        return "Big Cat"
+    if body in ("reptile", "trex"):
+        return "Reptile"
+    if body in ("mythical",):
+        return "Mythical"
+    if body == "aquatic":
+        return "Aquatic"
+    if fam["category"] == "Dogs":
+        return "Dog"
+    if fam["category"] == "Cats":
+        return "Cat"
+    if fam["category"] == "Birds":
+        return "Bird"
+    if fam["category"] == "Small Pets":
+        return "Small Pet"
+    if fam["category"] == "Farm Animals":
+        return "Farm"
+    return "Wild"
+
+
+# signature species actions: state -> (button label, icon name)
+SIGNATURE_ACTIONS = {
+    "Big Cat": [("stalk", "Prowl", "search"), ("mini_roar", "Roar", "volume")],
+    "Reptile": [("jaw_chomp", "Chomp", "sparkles"), ("bask", "Bask", "sun")],
+    "Mythical": [("hover", "Hover", "sparkles"), ("breath_puff", "Breath Puff", "sparkles")],
+    "Aquatic": [("swim", "Swim Spin", "ball")],
+}
+
+
+def signature_actions(breed):
+    return SIGNATURE_ACTIONS.get(archetype_of(breed), [])
 
 # ------------------------------------------------------------------- breeds
 # fur / belly (secondary) / eye hex colours; pattern: none|spots|stripes|
 # saddle|patches|points|rosettes|calico ; scale multiplies family size.
 def B(id, name, fam, fur, belly="#f5ead9", eye="#3a2415", pattern="none", scale=1.0,
-      ear=None, tail=None, fluffy=False, traits=None, blurb=""):
+      ear=None, tail=None, fluffy=False, traits=None, blurb="", eyes=None, marking=None):
     d = dict(id=id, name=name, family=fam, fur=fur, belly=belly, eye=eye,
              pattern=pattern, scale=scale, fluffy=fluffy, blurb=blurb,
              traits=traits or {})
     if ear: d["ear"] = ear
     if tail: d["tail"] = tail
+    if eyes: d["eyes"] = eyes
+    if marking: d["marking"] = marking
     return d
 
 BREEDS = [
@@ -285,6 +360,32 @@ BREEDS = [
     B("owl", "Owl", "owl", "#9a7648", "#e8d3ae", eye="#d89a2a", pattern="stripes", scale=0.95, traits=dict(energy=.6, play=.6, social=.55, curious=.9), blurb="Judges you silently from the desktop. Fair."),
     B("crow", "Crow", "crow", "#35393f", "#555c64", eye="#1e2023", pattern="none", scale=0.9, traits=dict(energy=.9, play=.8, social=.7, curious=1.0), blurb="Collects shiny pixels. Brings you gifts (probably)."),
     B("lovebird", "Lovebird", "parrot", "#7fc25e", "#f2873d", eye="#2a211a", pattern="none", scale=0.55, traits=dict(energy=.9, play=.85, social=1.0), blurb="Tiny green sunset that follows you around."),
+    # Big cats --------------------------------------------------------------
+    B("bengal_tiger", "Bengal Tiger", "bigcat", "#E08A3C", "#F7E8CF", eye="#2A1A0E", pattern="stripes_curved", scale=1.25, eyes="feline_slit", marking="#463322", traits=dict(energy=.85, play=.85, social=.65, curious=.9), blurb="Majestic orange prowler with curved charcoal stripes."),
+    B("white_tiger", "White Tiger", "bigcat", "#F2EFE6", "#FFFFFF", eye="#7FC4E8", pattern="stripes_curved", scale=1.25, eyes="feline_slit", marking="#5A6470", traits=dict(energy=.8, play=.8, social=.7), blurb="Snow-white royalty with ice-blue eyes and slate stripes."),
+    B("snow_leopard", "Snow Leopard", "bigcat", "#E9E2D2", "#FBF7EE", eye="#5F9E57", pattern="rosettes", scale=1.05, eyes="feline_slit", fluffy=True, tail="bushy", traits=dict(energy=.75, play=.8, social=.65), blurb="Smoky rosettes, enormous fluffy tail, ghost-cat grace."),
+    B("black_panther", "Black Panther", "bigcat", "#2A2E38", "#3E4656", eye="#57C785", pattern="sheen", scale=1.15, eyes="feline_slit", traits=dict(energy=.9, play=.85, social=.55), blurb="Obsidian shadow with glowing emerald eyes."),
+    B("lion", "Lion", "bigcat", "#D9A84E", "#F2DCA8", eye="#8A5A1E", pattern="none", scale=1.3, ear="mane", eyes="feline_slit", traits=dict(energy=.6, play=.65, social=.85), blurb="Golden king with a layered mane and a very soft roar."),
+    B("cheetah", "Cheetah", "bigcat", "#E3B45E", "#FBF0D2", eye="#2A1A0E", pattern="tear", scale=1.12, eyes="feline_slit", traits=dict(energy=1.0, play=.9, social=.7), blurb="Spotted sprinter with iconic tear marks — fastest napper alive."),
+    # Reptiles & dinos --------------------------------------------------------
+    B("alligator", "Alligator", "reptile", "#5A6E46", "#EFE3C2", eye="#D8A52A", pattern="plates", scale=1.2, eyes="reptile_ridge", traits=dict(energy=.5, play=.55, social=.6), blurb="Grinning marsh puppy. The teeth are decorative. Probably."),
+    B("crocodile", "Crocodile", "reptile", "#6E6242", "#E8D9B0", eye="#C98A2D", pattern="plates", scale=1.3, eyes="reptile_ridge", traits=dict(energy=.45, play=.5, social=.55), blurb="Saltwater sweetheart with a narrower, pointier grin."),
+    B("chameleon", "Chameleon", "reptile", "#5FA85A", "#CDEBC0", eye="#D8A52A", pattern="mood", scale=0.7, eyes="reptile_ridge", traits=dict(energy=.45, play=.4, social=.4, curious=.95), blurb="Mood-shifting leaf with a spiral tail and turret eyes."),
+    B("bearded_dragon", "Bearded Dragon", "reptile", "#C9A227", "#F2E3AC", eye="#4A2F1C", pattern="plates", scale=0.85, ear="ruff", eyes="reptile_ridge", traits=dict(energy=.55, play=.6, social=.75), blurb="Desert pancake with a spiky beard and a sunbathing habit."),
+    B("mini_trex", "Mini T-Rex", "trex", "#6FA84F", "#E4F0C9", eye="#26331C", pattern="none", scale=0.95, eyes="round_glossy", traits=dict(energy=.95, play=.95, social=.8), blurb="Chunky tiny terror. Arms useless, confidence enormous."),
+    # Mythical ----------------------------------------------------------------
+    B("baby_dragon", "Baby Dragon", "mythical", "#C94F4F", "#F2C14E", eye="#FFD98A", pattern="none", scale=0.8, eyes="reptile_ridge", traits=dict(energy=.85, play=.9, social=.85), blurb="Ruby baby dragon: gold horns, ember puffs, maximum waddle."),
+    B("ice_dragon", "Ice Dragon", "mythical", "#7FC4E8", "#EAF6FF", eye="#2A4A66", pattern="none", scale=0.85, eyes="reptile_ridge", traits=dict(energy=.8, play=.85, social=.8), blurb="Glacier-blue dragon with silver horns and frosty little puffs."),
+    B("phoenix", "Phoenix", "mythical", "#E8735A", "#F5D54D", eye="#7A2E1C", pattern="none", scale=0.85, eyes="feline_slit", traits=dict(energy=.9, play=.85, social=.75), blurb="Ember-bright wonder that glows when it's happy."),
+    B("kitsune", "Kitsune", "kitsune", "#F7F3EA", "#E8735A", eye="#3A2A4A", pattern="none", scale=0.85, eyes="feline_slit", fluffy=True, traits=dict(energy=.85, play=.9, social=.8, curious=.95), blurb="Snow-white spirit fox, vermilion tail tips, three swaying tails of wisdom."),
+    # Aquatic & exotic wild -----------------------------------------------------
+    B("mini_shark", "Mini Shark", "aquatic", "#6E8AA8", "#FFFFFF", eye="#1E2A38", pattern="countershade", scale=0.85, eyes="chibi_sparkle", traits=dict(energy=.9, play=.85, social=.8), blurb="Tiny great white with a dorsal fin and a big grin."),
+    B("sea_otter", "Sea Otter", "aquatic", "#8A6248", "#D9B98F", eye="#2A1A0E", pattern="none", scale=0.85, eyes="round_glossy", traits=dict(energy=.85, play=.95, social=.95), blurb="Floats on its back holding a pebble. Peak otter."),
+    B("pink_axolotl", "Pink Axolotl", "aquatic", "#F7C9D9", "#FDEEF5", eye="#4A2F3A", pattern="none", scale=0.7, ear="gills", eyes="chibi_sparkle", traits=dict(energy=.6, play=.7, social=.9), blurb="Pastel pink smile machine with waving gill fronds."),
+    B("koi", "Koi", "aquatic", "#F2EFE6", "#E8735A", eye="#26201C", pattern="koi_patches", scale=0.75, eyes="round_glossy", traits=dict(energy=.65, play=.6, social=.7), blurb="Living watercolor: cream and vermilion patches, gentle glide."),
+    B("arctic_wolf", "Arctic Wolf", "wolf", "#EDEFF4", "#FFFFFF", eye="#7FC4E8", pattern="none", scale=1.15, fluffy=True, traits=dict(energy=.9, play=.85, social=.75), blurb="Snow-white howler with ice-blue eyes and a frosty coat."),
+    B("giant_panda", "Giant Panda", "panda", "#F7F5EF", "#35302C", eye="#26221E", pattern="panda", scale=1.5, traits=dict(energy=.35, play=.55, social=.65), blurb="Extra-giant bamboo professional. Nap champion."),
+    B("polar_bear", "Polar Bear", "bear", "#F4F1EA", "#FFFFFF", eye="#2A2019", pattern="none", scale=1.45, fluffy=True, traits=dict(energy=.55, play=.6, social=.7), blurb="Snowy gentle giant who dreams of ice floes and salmon smoothies."),
 ]
 
 BREED_BY_ID = {b["id"]: b for b in BREEDS}
@@ -301,7 +402,9 @@ PERSONALITIES = {
     "clingy":      dict(label="Clingy",      play=1.0, energy=1.0, social=1.8, friend=1.6, curious=1.0, lazy=0.9),
 }
 
-PATTERNS = ["none", "spots", "stripes", "saddle", "patches", "points", "rosettes", "calico", "mask", "merle", "panda", "penguin"]
+PATTERNS = ["none", "spots", "stripes", "stripes_curved", "saddle", "patches", "points",
+            "rosettes", "calico", "mask", "merle", "panda", "penguin", "plates", "sheen",
+            "tear", "koi_patches", "countershade", "mood"]
 ART_STYLES = ["cartoon", "kawaii", "pixel", "realistic"]
 ACCESSORIES = ["none", "collar", "bow", "hat", "flower", "bandana", "sweater", "glasses"]
 

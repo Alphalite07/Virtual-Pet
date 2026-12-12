@@ -10,15 +10,38 @@ import math, random, time
 from PyQt6.QtCore import Qt, QRectF, QTimer
 from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QFormLayout,
-                             QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                             QScrollArea, QSlider, QVBoxLayout, QWidget)
+                             QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+                             QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget)
 
 from .data import (BREEDS, BREED_BY_ID, CATEGORIES, FAMILIES, PERSONALITIES, PATTERNS,
-                   ART_STYLES, ACCESSORIES, parse_custom_request)
+                   ART_STYLES, ACCESSORIES, parse_custom_request, signature_actions)
 from .pet_window import pixel_dest
 from .progression import BONUS_ACCESSORIES, level_for_xp
 from .renderer import CANVAS_W, draw_pet, render_pixmap
-from .sprites import discover_default_packs, draw_sprite_frame
+from .sprites import discover_default_packs, draw_sprite_frame, import_media
+
+PATTERN_LABELS = [("None", "none"), ("Spots", "spots"), ("Stripes", "stripes"),
+                  ("Tiger Stripes (curved)", "stripes_curved"), ("Saddle", "saddle"),
+                  ("Patches", "patches"), ("Koi Patches", "koi_patches"), ("Points", "points"),
+                  ("Rosettes", "rosettes"), ("Calico", "calico"), ("Bandit Mask", "mask"),
+                  ("Merle", "merle"), ("Panda Patches", "panda"), ("Penguin Belly", "penguin"),
+                  ("Scutes & Belly Plates", "plates"), ("Panther Sheen", "sheen"),
+                  ("Tear Marks", "tear"), ("Countershade", "countershade"), ("Mood Shift", "mood")]
+
+EYE_STYLES = [("Auto (species)", ""), ("Round Glossy", "round_glossy"),
+              ("Feline Slit", "feline_slit"), ("Reptile Ridge", "reptile_ridge"),
+              ("Chibi Sparkle", "chibi_sparkle")]
+
+PALETTE_PRESETS = {
+    "White Tiger Frost": dict(fur="#F2EFE6", belly="#FFFFFF", eye="#7FC4E8", pattern="stripes_curved"),
+    "Bengal Flame": dict(fur="#E08A3C", belly="#F7E8CF", eye="#2A1A0E", pattern="stripes_curved"),
+    "Obsidian Panther": dict(fur="#2A2E38", belly="#3E4656", eye="#57C785", pattern="sheen"),
+    "Emerald Gator": dict(fur="#5A6E46", belly="#EFE3C2", eye="#D8A52A", pattern="plates"),
+    "Crimson Dragon": dict(fur="#C94F4F", belly="#F2C14E", eye="#FFD98A", pattern="none"),
+    "Glacier Ice": dict(fur="#7FC4E8", belly="#EAF6FF", eye="#2A4A66", pattern="none"),
+    "Sakura Axolotl": dict(fur="#F7C9D9", belly="#FDEEF5", eye="#4A2F3A", pattern="none"),
+    "Golden Lion": dict(fur="#D9A84E", belly="#F2DCA8", eye="#8A5A1E", pattern="none"),
+}
 
 PREVIEW_STATES = ("idle", "walk", "eat", "sleep", "play", "petted")
 
@@ -46,7 +69,15 @@ class PreviewWidget(QWidget):
     def paintEvent(self, _):
         p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
         if not getattr(self, "transparent_bg", False):
-            p.fillRect(self.rect(), QColor("#fdf6e9"))
+            # soft time-of-day backdrop synced to the system clock
+            from PyQt6.QtGui import QLinearGradient as _LG
+            _h = time.localtime().tm_hour
+            _top, _bot = ("#FFE3C2", "#FFF3E0") if 5 <= _h < 8 else \
+                ("#DFF3FF", "#FDF6E9") if 8 <= _h < 17 else \
+                ("#FFD9B0", "#FFE9D6") if 17 <= _h < 21 else ("#232C44", "#39466B")
+            _grad = _LG(0, 0, 0, self.height())
+            _grad.setColorAt(0.0, QColor(_top)); _grad.setColorAt(1.0, QColor(_bot))
+            p.fillRect(self.rect(), _grad)
         breed = BREED_BY_ID[self.breed_id]
         cfg = dict(self.cfg)
         t = time.monotonic()
@@ -83,6 +114,7 @@ class PetCreatorDialog(QDialog):
     def __init__(self, parent=None, record=None, sprite_packs=None, initial_breed_id=None):
         self._sprite_packs = sprite_packs if sprite_packs is not None else discover_default_packs()
         super().__init__(parent)
+        self.setAcceptDrops(True)
         self.setWindowTitle("VPet — Pet Creator")
         self.setMinimumSize(900, 620)
         self.editing = record
@@ -100,18 +132,17 @@ class PetCreatorDialog(QDialog):
 
         # ---- left: preview card -------------------------------------------
         left_card = QFrame(); left_card.setObjectName("previewCard")
+        left_card.setFixedWidth(372)
         left = QVBoxLayout(left_card); left.setContentsMargins(10, 10, 10, 10)
         self.preview = PreviewWidget()
         self.preview._packs = self._sprite_packs
-        left.addWidget(self.preview)
+        left.addWidget(self.preview, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.blurb = QLabel(breed0.get("blurb", "")); self.blurb.setWordWrap(True)
         self.blurb.setFixedWidth(330); self.blurb.setObjectName("hint")
-        left.addWidget(self.blurb)
-        row = QHBoxLayout()
-        for st in PREVIEW_STATES:
-            b = QPushButton(st)
-            b.clicked.connect(lambda _=False, s=st: setattr(self.preview, "state", s))
-            row.addWidget(b)
+        left.addWidget(self.blurb, alignment=Qt.AlignmentFlag.AlignHCenter)
+        row = QGridLayout(); row.setSpacing(6)
+        self._preview_btn_layout = row
+        self._preview_buttons = {}
         left.addLayout(row)
         left.addSpacing(10)
         self.ok_btn = QPushButton("Save changes" if record else "Spawn pet on my desktop ♥")
@@ -158,9 +189,20 @@ class PetCreatorDialog(QDialog):
         for pack in self._sprite_packs.values():
             self.sprite_combo.addItem(f"🎨 {pack.name}", pack.id)
         look.addRow("Custom Sprite Pack", self.sprite_combo)
+        import_btn = QPushButton("Import GIF / APNG / PNG / Shimeji folder…")
+        import_btn.setObjectName("pillBtn")
+        import_btn.clicked.connect(self._import_dialog)
+        look.addRow("", import_btn)
+        look.addRow("", QLabel("…or drop image files onto this window", objectName="hint"))
         self.style_combo = QComboBox(); self.style_combo.addItems(ART_STYLES)
         look.addRow("Art style", self.style_combo)
-        self.pattern_combo = QComboBox(); self.pattern_combo.addItems(PATTERNS)
+        self.eye_style_combo = QComboBox()
+        for label, val in EYE_STYLES:
+            self.eye_style_combo.addItem(label, val)
+        look.addRow("Eye style", self.eye_style_combo)
+        self.pattern_combo = QComboBox()
+        for label, val in PATTERN_LABELS:
+            self.pattern_combo.addItem(label, val)
         look.addRow("Pattern / markings", self.pattern_combo)
         self.acc_combo = QComboBox()
         for acc in ACCESSORIES:
@@ -176,6 +218,14 @@ class PetCreatorDialog(QDialog):
         cards.addWidget(look_box)
 
         color_box, colors = _card("🌈 Colours")
+        preset_grid = QGridLayout(); preset_grid.setSpacing(6)
+        for i, (pname, pvals) in enumerate(PALETTE_PRESETS.items()):
+            pb = QPushButton(pname); pb.setObjectName("pillBtn")
+            pb.clicked.connect(lambda _=False, n=pname: self._apply_preset(n))
+            preset_grid.addWidget(pb, i // 3, i % 3)
+        pw = QWidget(); pw.setLayout(preset_grid)
+        colors.addRow(QLabel("Palette presets", objectName="hint"))
+        colors.addRow(pw)
         self.fur_btn = self._color_btn("Fur / feathers / skin", breed0["fur"])
         self.belly_btn = self._color_btn("Belly / secondary", breed0.get("belly", "#f5ead9"))
         self.eye_btn = self._color_btn("Eyes", breed0.get("eye", "#3a2415"))
@@ -219,7 +269,12 @@ class PetCreatorDialog(QDialog):
             if "belly" in cfg: self.belly_btn._color = cfg["belly"]
             if "eye" in cfg: self.eye_btn._color = cfg["eye"]
             if "acc_color" in cfg: self.acc_btn._color = cfg["acc_color"]
-            if cfg.get("pattern"): self.pattern_combo.setCurrentText(cfg["pattern"])
+            if cfg.get("pattern"):
+                _pi = self.pattern_combo.findData(cfg["pattern"])
+                if _pi >= 0: self.pattern_combo.setCurrentIndex(_pi)
+            if cfg.get("eyes") is not None:
+                _ei = self.eye_style_combo.findData(cfg.get("eyes") or "")
+                if _ei >= 0: self.eye_style_combo.setCurrentIndex(_ei)
             if cfg.get("style"): self.style_combo.setCurrentText(cfg["style"])
             if cfg.get("accessory"):
                 idx = self.acc_combo.findData(cfg["accessory"])
@@ -237,7 +292,8 @@ class PetCreatorDialog(QDialog):
             for b in (self.fur_btn, self.belly_btn, self.eye_btn, self.acc_btn): b._refresh()
         self.fluffy_check.setChecked(bool(cfg0.get("fluffy", breed0.get("fluffy", False))))
         for w in (self.style_combo, self.pattern_combo, self.acc_combo, self.gender_combo,
-                  self.size_slider, self.speed_slider, self.fluffy_check, self.sprite_combo):
+                  self.size_slider, self.speed_slider, self.fluffy_check, self.sprite_combo,
+                  self.eye_style_combo):
             sig = w.currentTextChanged if hasattr(w, "currentTextChanged") else \
                 (w.valueChanged if hasattr(w, "valueChanged") else w.toggled)
             sig.connect(self._refresh_preview)
@@ -273,10 +329,33 @@ class PetCreatorDialog(QDialog):
         self.blurb.setText(breed.get("blurb", ""))
         self.fur_btn._color = breed["fur"]; self.belly_btn._color = breed.get("belly", "#f5ead9")
         self.eye_btn._color = breed.get("eye", "#3a2415")
-        if breed.get("pattern") in PATTERNS: self.pattern_combo.setCurrentText(breed["pattern"])
+        if breed.get("pattern") in PATTERNS:
+            _pi = self.pattern_combo.findData(breed["pattern"])
+            if _pi >= 0: self.pattern_combo.setCurrentIndex(_pi)
         self.fluffy_check.setChecked(bool(breed.get("fluffy", False)))
         for b in (self.fur_btn, self.belly_btn, self.eye_btn): b._refresh()
+        self._rebuild_preview_buttons(breed)
         self._refresh_preview()
+
+    def _rebuild_preview_buttons(self, breed):
+        layout = getattr(self, "_preview_btn_layout", None)
+        if layout is None:
+            return
+        while layout.count():
+            item = layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                # detach immediately: a merely deleteLater()'d button lingers
+                # as a huge invisible sibling painted over the preview
+                w.hide(); w.setParent(None); w.deleteLater()
+        self._preview_buttons = {}
+        base = [("idle", "Idle"), ("walk", "Walk"), ("sleep", "Sleep"), ("petted", "Happy")]
+        sig = [(st, label) for (st, label, _icon) in signature_actions(breed)]
+        for i, (st, label) in enumerate(base + sig):
+            b = QPushButton(label); b.setObjectName("pillBtn")
+            b.clicked.connect(lambda _=False, s=st: setattr(self.preview, "state", s))
+            layout.addWidget(b, i // 3, i % 3)
+            self._preview_buttons[st] = b
 
     def _apply_custom(self):
         res = parse_custom_request(self.custom_edit.text())
@@ -287,7 +366,9 @@ class PetCreatorDialog(QDialog):
         idx = self.breed_combo.findData(bid)
         if idx >= 0: self.breed_combo.setCurrentIndex(idx)
         if "fur" in ov: self.fur_btn._color = ov["fur"]; self.fur_btn._refresh()
-        if "pattern" in ov: self.pattern_combo.setCurrentText(ov["pattern"])
+        if "pattern" in ov:
+            _pi = self.pattern_combo.findData(ov["pattern"])
+            if _pi >= 0: self.pattern_combo.setCurrentIndex(_pi)
         if "scale_mul" in ov: self.size_slider.setValue(int(ov["scale_mul"] * 100))
         self.fluffy_check.setChecked(bool(ov.get("fluffy", breed.get("fluffy", False))))
         self.custom_info.setText(res["description"])
@@ -297,16 +378,63 @@ class PetCreatorDialog(QDialog):
         for btn, lo, hi in ((self.fur_btn, 60, 235), (self.belly_btn, 140, 255), (self.eye_btn, 30, 160)):
             c = QColor(self.rng.randint(lo, hi), self.rng.randint(lo, hi), self.rng.randint(lo, hi))
             btn._color = c.name(); btn._refresh()
-        self.pattern_combo.setCurrentText(self.rng.choice(PATTERNS))
+        _pi = self.pattern_combo.findData(self.rng.choice(PATTERNS))
+        if _pi >= 0: self.pattern_combo.setCurrentIndex(_pi)
         self.acc_combo.setCurrentText(self.rng.choice(ACCESSORIES))
         self.style_combo.setCurrentText(self.rng.choice(ART_STYLES))
         self.size_slider.setValue(self.rng.randint(60, 160))
         self.fluffy_check.setChecked(self.rng.random() < .4)
         self._refresh_preview()
 
+    def _apply_preset(self, name):
+        vals = PALETTE_PRESETS[name]
+        self.fur_btn._color = vals["fur"]; self.belly_btn._color = vals["belly"]
+        self.eye_btn._color = vals["eye"]
+        _pi = self.pattern_combo.findData(vals["pattern"])
+        if _pi >= 0: self.pattern_combo.setCurrentIndex(_pi)
+        for b in (self.fur_btn, self.belly_btn, self.eye_btn): b._refresh()
+        self._refresh_preview()
+
+    def _import_files(self, paths):
+        from . import storage as _storage
+        from pathlib import Path as _P
+        dest = _P(_storage.data_path()).parent / "packs"
+        packs = import_media(paths, dest)
+        for pack in packs:
+            self._sprite_packs[pack.id] = pack
+            self.sprite_combo.addItem(f"🎨 {pack.name}", pack.id)
+        if packs:
+            self.sprite_combo.setCurrentIndex(self.sprite_combo.findData(packs[-1].id))
+            self._refresh_preview()
+        return packs
+
+    def _import_dialog(self):
+        from PyQt6.QtWidgets import QFileDialog
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Import sprite art", "",
+            "Images (*.gif *.png *.webp *.apng *.jpg *.bmp);;All files (*)")
+        if files:
+            self._import_files(files)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dropEvent(self, e):
+        paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if paths:
+            self._import_files(paths)
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
     def collect_cfg(self):
         return dict(fur=self.fur_btn._color, belly=self.belly_btn._color, eye=self.eye_btn._color,
-                    pattern=self.pattern_combo.currentText(), style=self.style_combo.currentText(),
+                    eyes=self.eye_style_combo.currentData() or "",
+                    pattern=self.pattern_combo.currentData() or self.pattern_combo.currentText(),
+                    style=self.style_combo.currentText(),
                     accessory=self.acc_combo.currentData() or self.acc_combo.currentText(),
                     sprite_pack=self.sprite_combo.currentData() or "",
                     acc_color=self.acc_btn._color,
