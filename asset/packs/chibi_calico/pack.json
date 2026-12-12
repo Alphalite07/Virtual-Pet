@@ -1,8 +1,8 @@
 {
   "id": "chibi_calico",
   "name": "Chibi Calico",
-  "frame_w": 48,
-  "frame_h": 36,
+  "frame_w": 64,
+  "frame_h": 64,
   "fps": 6,
   "anchor": [
     0.5,

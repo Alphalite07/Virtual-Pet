@@ -23,6 +23,15 @@ MAX_TEXT_W = 200
 _PAD_X, _PAD_Y = 14, 10
 
 
+def bubble_fill(dark=False, alpha=232):
+    """Frosted-glass fill color for bubbles/toasts (translucent card)."""
+    from PyQt6.QtGui import QColor as _QC
+    fill, _border, _text = bubble_colors(dark)
+    c = _QC(fill)
+    c.setAlpha(alpha)
+    return c
+
+
 def wrap_text(text, font, max_w=MAX_TEXT_W):
     """Word-wrap respecting explicit newlines; returns list of lines.
     Always at least one line; long words are hard-broken by characters."""
@@ -211,7 +220,8 @@ if QWidget is not None:
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QBrush(QColor(30, 25, 18, alpha)))
                 p.drawRoundedRect(QRectF(2, dy, w - 4, h - 8), 14, 14)
-            p.setBrush(QBrush(QColor(fill)))
+            _fill = bubble_fill(self._dark, 232)  # frosted-glass translucency
+            p.setBrush(QBrush(_fill))
             p.setPen(QPen(QColor(border), 1.0))
             p.drawRoundedRect(QRectF(2, 1, w - 4, h - 9), 14, 14)
             # tail
@@ -222,7 +232,7 @@ if QWidget is not None:
             else:
                 path.moveTo(tx - 7, h - 10); path.lineTo(tx + 7, h - 10); path.lineTo(tx, h - 1)
             path.closeSubpath()
-            p.setBrush(QBrush(QColor(fill)))
+            p.setBrush(QBrush(_fill))
             p.setPen(Qt.PenStyle.NoPen)
             p.drawPath(path)
             p.setPen(QColor(text_c))
@@ -326,7 +336,8 @@ if QWidget is not None:
             w, h = self.width(), self.height()
             p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(QColor(30, 25, 18, 40)))
             p.drawRoundedRect(QRectF(3, 6, w - 6, h - 6), 16, 16)
-            p.setBrush(QBrush(QColor(fill))); p.setPen(QPen(QColor(border), 1.0))
+            _tf = bubble_fill(self._dark, 245)
+            p.setBrush(QBrush(_tf)); p.setPen(QPen(QColor(border), 1.0))
             p.drawRoundedRect(QRectF(2, 2, w - 4, h - 8), 16, 16)
             p.setPen(QColor(text_c)); p.setFont(QFont("Segoe UI Emoji", 20))
             p.drawText(QRectF(12, 8, 40, 40), Qt.AlignmentFlag.AlignCenter, self._icon)

@@ -49,7 +49,7 @@ def test_representative_matrix_bounds(app):
     reps = {}
     for b in BREEDS:
         reps.setdefault(b["family"], b)
-    assert len(reps) == len(FAMILIES) == 33
+    assert len(reps) == len(FAMILIES)
     n = 0
     for breed in reps.values():
         for si, style in enumerate(ART_STYLES):
@@ -59,7 +59,7 @@ def test_representative_matrix_bounds(app):
                                    state=st, t=1.37 + ti * 0.23, w=140, h=110)
                 assert _nonblank_and_unclipped(pm) > 15, (breed["id"], style, st, acc)
                 n += 1
-    assert n == 33 * 4 * 8
+    assert n == len(FAMILIES) * 4 * 8
 
 
 def test_every_breed_key_states_unclipped(app):

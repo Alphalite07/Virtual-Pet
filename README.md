@@ -4,6 +4,8 @@
 
 ![VPet animation & sprite showcase](docs/animation_showcase.png)
 
+![Companion Hub](docs/hub_preview.png) · [Rig filmstrip](docs/rig_filmstrip.png)
+
 Pick almost any animal, name it, customise it — then watch it roam your
 desktop: eating, sleeping, playing, perching on your windows, chasing a
 laser pointer, keeping you company during focus sessions, and growing
@@ -124,13 +126,42 @@ accessories above. Companions cuddle-nap, groom each other and play tag.
 The Journal tracks portrait, bond progress, keepsakes and timestamped
 milestones (adoption, first perch, friendships, level-ups, focus wins).
 
-## Focus Companion
+## Focus Companion, soundscape & to-dos
 
-Tray → 🍅 Focus companion: 15/25/45-minute presets, custom minutes,
-optional 5-minute break, and a draggable focus pill. During a session
-pets settle calmly (`focus_buddy` — tiny glasses prop: steaming mug or
-open book), sounds hush, and needs decay slowly. Completion brings a
-soft chime, hearts/confetti, bond XP and a corner toast.
+Tray → 🍅 Focus companion (or the Hub's Focus Studio): 15/25/45-minute
+presets, custom minutes, optional 5-minute break, and a draggable
+focus pill with a live progress ring. During a session pets settle
+calmly (`focus_buddy` — steaming mug or open book), sounds hush, and
+needs decay slowly. Completion brings a soft chime, hearts/confetti,
+bond XP and a corner toast.
+
+Focus Studio also hosts a **procedural soundscape mixer** (rain,
+fireplace, brown noise, crickets, wind chimes — seamless synthesized
+loops, per-layer sliders) and a **daily to-do list**: checking off a
+task makes your buddy celebrate with confetti, bond XP and a treat drop.
+
+## Co-Working Mode (privacy-safe)
+
+Opt-in tray toggle. Windows polling collapses every key into a single
+transient activity token — **what you type is never stored or logged**,
+only pulse counts/rates. While you type, pets bounce along in a bongo
+`cowork_tap`; Ctrl+S gets a cheer; sustained work earns bond XP, and
+after 50 minutes of nonstop activity a pet trots over to suggest a
+stretch break.
+
+## Desktop furniture
+
+Tray → **Place furniture**: Cozy Pet Bed, Food & Water Bowls, Toy
+Basket, Scratching Post. Drag them anywhere (right-click to lock,
+click-through, recolor or pack away); positions persist. Sleepy pets
+curl up in the bed, hungry pets snack at the bowls, playful pets bat
+the basket and groom at the post — all autonomously.
+
+## Capture a 3-second GIF
+
+Mini-HUD **GIF** button, Hub quick actions, or tray → pet → **Capture
+3s GIF**: records the pet's live animation to a real animated GIF in
+`~/Pictures/VPet/` (pure-Python GIF encoder, no external tools).
 
 ## Window perching & laser (Windows)
 
@@ -209,9 +240,16 @@ vpet/
   pet_hud.py          floating mini-HUD (stats + quick actions)
   motion.py           spring-damper physics + jump-phase curves
   particles.py        capped per-pet particle/VFX system
+  rig.py              hierarchical bone rig (FK) + pose blending
+  cowork.py           privacy-safe typing-pulse detector + service
+  soundscape.py       procedural ambient loop synthesizer + player
+  furniture.py        placeable desktop props (bed/bowls/basket/post)
+  recorder.py         pure-Python GIF89a encoder + seasonal helpers
+  icons.py            custom SVG icon system (24px stroke set)
+  palette.py          floating quick-command palette (Ctrl+Shift+Space)
 scripts/build_exe.py  icon generator + PyInstaller driver
 asset/packs/          4 bundled sprite packs (chibi_corgi/calico/fox, pixel_slime)
-tests/                79 tests across all phases & passes
+tests/                112 tests across all phases, passes & milestones
 ```
 
 **Adding a breed** = one row in `BREEDS`. **Adding a species** = one
@@ -225,7 +263,9 @@ tests/                79 tests across all phases & passes
   stay on the floor; use the tray/menu toggles); sounds play via
   QtMultimedia where a device exists. GUI behaviour is otherwise shared.
 * Everything runs at low idle CPU: one 5 Hz ledge poll, settled toys
-  stop their timers, one shared autosave timer.
+  stop their timers, one shared autosave timer. Measured (3 pets,
+  offscreen): ~7% of one core idle/asleep, ~9% active with soundscape,
+  co-working, furniture and focus all running; ~71 MB RSS.
 * Saves are schema-versioned, written atomically (temp file + rename),
   and corrupt saves are backed up before falling back to defaults.
   Offline stat decay is capped so pets never starve while you're away.
@@ -237,10 +277,13 @@ pip install -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-79 tests cover the breed library, brain determinism, persistence &
+112 tests cover the breed library, brain determinism, persistence &
 migration, multi-monitor clamping, ledge filtering/occlusion, toy
 physics, laser rising-edge, audio WAV validity, focus lifecycle, bond
-cooldowns/unlocks, sprite packs, frozen-path resolution, speech-bubble
-placement/toasts, mini-HUD behaviour, Companion Hub chat parsing,
-spring convergence, particle caps, micro-state bounds, and a
-cross-feature integration scenario.
+cooldowns/unlocks, sprite packs (incl. animated GIF/Shimeji import),
+frozen-path resolution, speech-bubble placement/toasts, mini-HUD
+behaviour, Companion Hub chat parsing, spring convergence, particle
+caps, micro-state bounds, rig FK/pose blending, SVG icons, frameless
+Hub chrome, diorama phases, progress rings, command palette, cowork
+privacy invariants, soundscape loop seamlessness, to-dos, furniture
+navigation, and cross-feature integration scenarios.

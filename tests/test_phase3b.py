@@ -205,7 +205,7 @@ def test_sprite_pack_discovery_and_frames(app):
     assert "pixel_slime" in packs
     pack = packs["pixel_slime"]
     idle = pack.frame("idle", 0.0, 1)
-    assert idle is not None and idle.width() == 32 and idle.height() == 32
+    assert idle is not None and idle.width() == pack.frame_w and idle.height() == pack.frame_h
     w1 = pack.frame("walk", 0.0, 1)
     w2 = pack.frame("walk", 0.2, 1)    # fps 6 -> second frame (0.34 would wrap to frame 0)
     i1, i2 = w1.toImage(), w2.toImage()

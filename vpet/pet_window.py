@@ -19,6 +19,7 @@ from .motion import Spring1D, clamp_dt, tilt_from_velocity
 from .particles import ParticleSystem
 from .pet_hud import PetHUD
 from .progression import TRICKS, BondProgress
+from .rig import PoseBlender, pose_for_state
 from .renderer import CANVAS_W, CANVAS_H, draw_pet, render_pixmap
 from .sprites import draw_sprite_frame
 from .theme import menu_qss
@@ -190,6 +191,8 @@ class ItemWindow(QWidget):
         solids = []
         if self.ledges_provider is not None:
             solids = [lg.rect for lg in usable_ledges(self.ledges_provider(), _all_screen_bounds(), clearance=70)]
+        if getattr(self, "furniture_provider", None) is not None:
+            solids += list(self.furniture_provider())
         _now = time.monotonic()
         _dt = clamp_dt(_now - self._last_step_t) if self._last_step_t else TICK_MS / 1000
         self._last_step_t = _now
@@ -239,6 +242,7 @@ class PetWindow(QWidget):
         # the app the user is actually working in.
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAcceptDrops(True)  # drop GIF/APNG/Shimeji art onto a pet to import it
         self.manager = manager
         self.record = record
         self.breed = BREED_BY_ID[record["breed_id"]]
@@ -259,6 +263,9 @@ class PetWindow(QWidget):
             "tail": Spring1D(60, 0.45), "acc": Spring1D(80, 0.4),
             "tilt": Spring1D(110, 0.35),
         }
+        self._blender = PoseBlender()
+        self._blender.snap(pose_for_state("idle", 0.0, 0.0, 0.0))
+        self._slow_blink_until = 0.0
         self._drag_vx = 0.0; self._drag_vy = 0.0; self._last_move_t = 0.0
         self._state_since = time.monotonic()
         self._state_tracked = None
@@ -271,6 +278,12 @@ class PetWindow(QWidget):
             self.bond.add_milestone(f"Adopted {self.name}!", "🏠")
         self._social_mode = None
         self._last_social = 0.0
+        self._bed_target = None
+        self._bowl_target = None
+        self._toy_target = None
+        self._last_bowl = 0.0
+        self._tod_greeted = None
+        self._season_at = 0.0
         self.facing = 1
         self._bubble = None          # SpeechBubbleWindow (bubbles.py), created lazily
         self._hud = None             # PetHUD (pet_hud.py), created lazily
@@ -497,6 +510,8 @@ class PetWindow(QWidget):
                 self.say(f"{FAMILIES[self.breed['family']]['sound']} ♥", 1.6)
         elif key == "journal":
             self.open_journal()
+        elif key == "gif":
+            self.capture_gif()
         elif key == "customize":
             if self.manager is not None and hasattr(self.manager, "open_creator"):
                 self.manager.open_creator(self)
@@ -514,8 +529,8 @@ class PetWindow(QWidget):
     def _hud_cursor_over(self):
         cur = QCursor.pos()
         px, py = self._xf, self._yf
-        if px - 6 <= cur.x() <= px + self.width() + 6 and py - 6 <= cur.y() <= py + self.height() + 6:
-            return True
+        if px - 18 <= cur.x() <= px + self.width() + 18 and py - 18 <= cur.y() <= py + self.height() + 18:
+            return True  # anti-annoyance grace zone around the pet
         if self._hud is not None and self._hud.visible_now:
             g = self._hud.geometry()
             if g.x() - 4 <= cur.x() <= g.x() + g.width() + 4 and \
@@ -613,6 +628,16 @@ class PetWindow(QWidget):
             self.say("…? where did it go?", 1.6)
             self.sweat(1)
 
+    def _furniture_nearest(self, kind, maxd=900):
+        if self.manager is not None and hasattr(self.manager, "nearest_furniture"):
+            return self.manager.nearest_furniture(kind, self.center(), maxd)
+        return None
+
+    def capture_gif(self):
+        if self.manager is not None and hasattr(self.manager, "start_gif_capture"):
+            return self.manager.start_gif_capture(self)
+        return None
+
     def _ctx(self):
         other, od = self._nearest_other()
         cur = QCursor.pos()
@@ -625,11 +650,12 @@ class PetWindow(QWidget):
         if laser is not None:
             laser_dist = math.hypot(laser[0] - c.x(), laser[1] - c.y())
         focus_on = bool(self.manager.focus_active()) if self.manager is not None and hasattr(self.manager, "focus_active") else False
+        cowork_rate = float(self.manager.cowork_rate()) if self.manager is not None and hasattr(self.manager, "cowork_rate") else 0.0
         return dict(has_item=False, has_toy=False, has_other=other is not None,
                     cursor_dist=cdist, item_kind=None,
                     has_ledge=near_ledge is not None,
                     laser_active=laser is not None, laser_dist=laser_dist,
-                    focus_active=focus_on,
+                    focus_active=focus_on, cowork_rate=cowork_rate,
                     tricks=[self._TRICK_STATES[k] for k in self.bond.unlocked_tricks()]), other
 
     def _physics_tick(self, dt):
@@ -660,6 +686,14 @@ class PetWindow(QWidget):
         self._springs["acc"].step(dt, math.sin(now * 7.0 - 1.0) * 4 if moving else 0.0)
         tilt_target = tilt_from_velocity(self._drag_vx, self._drag_vy) if self.dragging else 0.0
         self._springs["tilt"].step(dt, tilt_target)
+        # skeletal pose blending toward the current state's target pose
+        _fam = FAMILIES[self.breed["family"]]
+        _gait_f = 6.0 * _fam["gait"] * (2.0 if st in ("run", "chase_toy") else 1.0)
+        _pose_state = {"perch_sleep": "sleep", "perch_walk": "walk",
+                       "laser_chase": "laser_chase"}.get(st, st)
+        _target_pose = pose_for_state(_pose_state, now, now * _gait_f,
+                                      wag=self._springs["tail"].x * 0.4)
+        self._blender.step(dt, _target_pose)
         # micro-behavior particle beats
         if st == "sneeze" and state_t > 0.45 and not self._sneeze_puffed:
             self._sneeze_puffed = True
@@ -678,8 +712,31 @@ class PetWindow(QWidget):
             self.particles.crumbs(2); self._crumb_at = now + 0.35
         if st == "petted" and self.rng.random() < dt * 0.7:
             self.particles.notes(1)
+        # seasonal ambient particles (toggleable in Settings)
+        seasonal_on = True
+        if self.manager is not None and hasattr(self.manager, "settings"):
+            seasonal_on = bool(self.manager.settings.get("seasonal", True))
+        if seasonal_on and st in ("idle", "sleep", "sit", "focus_buddy") and now >= self._season_at:
+            from .recorder import seasonal_kind_for_month
+            self.particles.seasonal(seasonal_kind_for_month(time.localtime(now).tm_mon),
+                                    x=self.rng.uniform(0.08, 0.92))
+            self._season_at = now + 0.85
+        # time-of-day greeting (once per phase per day)
+        _lt = time.localtime(now)
+        _phase = "morning" if 5 <= _lt.tm_hour < 9 else "night" if (_lt.tm_hour >= 22 or _lt.tm_hour < 5) else ""
+        if _phase:
+            _key = f"{_lt.tm_mon}-{_lt.tm_mday}:{_phase}"
+            if self._tod_greeted != _key:
+                self._tod_greeted = _key
+                _bubble_busy = self._bubble is not None and self._bubble.active
+                if not _bubble_busy:
+                    if _phase == "morning":
+                        self.say("☀️ Morning!", 2.0); self.hearts(2)
+                    elif st != "sleep":
+                        self.say("🌙 sleepy…", 1.8)
         # adaptive throttle: 60 FPS active, ~24 FPS when peacefully idle
-        ambient_only = all(p.kind in ("z", "dream") for p in self.particles.particles)
+        ambient_only = all(p.kind in ("z", "dream", "snow", "petal", "leaf", "sparkle", "heart", "note")
+                           for p in self.particles.particles)
         calm = st in ("idle", "sit", "sleep", "perch_sleep", "focus_buddy", "groom") \
             and ambient_only and not self.dragging \
             and not (self._hud is not None and self._hud.visible_now)
@@ -733,12 +790,17 @@ class PetWindow(QWidget):
                     self._laser_anchor = None
                 elif self.brain.state != "laser_chase":
                     self.brain.set_state("laser_chase")
+        elif ctx.get("cowork_rate", 0) >= 3 and not seeking and not self.dragging \
+                and self.brain.state not in ("sleep", "perch_sleep", "eat", "drink", "picked", "cowork_tap"):
+            self.brain.tick_stats(dt_eff)
+            self.brain.set_state("cowork_tap")
         else:
             self.brain.advance(dt_eff, ctx)
         if focus_on and not seeking and not laser_into and self.brain.state not in (
                 "sleep", "perch_sleep", "eat", "drink", "picked", "focus_buddy",
                 "trick_roll", "trick_backflip", "zoomies", "gift_bring",
-                "laser_chase", "laser_crouch", "play", "jump", "run", "chase_toy", "chase_pet"):
+                "laser_chase", "laser_crouch", "play", "jump", "run", "chase_toy", "chase_pet",
+                "cowork_tap"):
             # only settle pets out of calm states — never stomp tricks/chases
             self.brain.set_state("focus_buddy")
         if self.brain.state != was:
@@ -802,7 +864,7 @@ class PetWindow(QWidget):
         occlusion, or a rapid jump of the window drops it (surprised)."""
         if self._perch_hwnd is None:
             return
-        if self.brain.state not in ("perch_walk", "perch_sleep") and not self.dragging \
+        if self.brain.state not in ("perch_walk", "perch_sleep", "wall_climb") and not self.dragging \
                 and not (self.brain.state == "focus_buddy" and self._perched):
             # brain decided to leave: hop off gracefully (no surprise)
             self._perched = False
@@ -860,7 +922,17 @@ class PetWindow(QWidget):
         elif state == "special":
             self.say(fam["sound"]); self.play_sound("happy")
         elif state == "sleep":
+            self._bed_target = self._furniture_nearest("bed")
+            if self._bed_target is not None:
+                self._bed_target.lower()
             self.say("💤", 1.5)
+        elif state == "sniff":
+            if self.brain.stats["hunger"] < 55:
+                self._bowl_target = self._furniture_nearest("bowls")
+        elif state == "play":
+            if self.rng.random() < .45:
+                self._toy_target = self._furniture_nearest(
+                    self.rng.choice(["basket", "post"]))
         elif state == "wake":
             self.say("…morning! ☀️", 1.8)
         elif state in ("jump", "play"):
@@ -869,6 +941,16 @@ class PetWindow(QWidget):
             self.play_sound("eat")
         elif state in ("annoyed", "picked"):
             self.sweat(2)
+        elif state == "wall_climb":
+            c = self.center()
+            ledge = nearest_ledge(self._ledges(), c.x(), c.y())
+            if ledge is None:
+                self.brain.set_state("idle", short=True)
+            else:
+                self._perch_hwnd = ledge.hwnd
+                self._perch_rect = ledge
+                self._perch_rect_t = time.monotonic()
+                self._perched = False
         elif state in ("perch_walk", "perch_sleep"):
             if self._perched and self._perch_hwnd is not None:
                 pass  # already up here (e.g. walked then decided to nap)
@@ -920,6 +1002,11 @@ class PetWindow(QWidget):
 
     def _desired_target(self, other):
         st = self.brain.state
+        if st == "wall_climb" and self._perch_hwnd is not None:
+            ledge = self._ledge_by_hwnd(self._perch_hwnd) or self._perch_rect
+            if ledge is not None:
+                # hang/climb on the window's left edge, just below its top
+                return QPointF(ledge.x - self.width() * 0.72, ledge.y + 24)
         if st in ("perch_walk", "perch_sleep") and self._perch_hwnd is not None and not self._perched:
             ledge = self._ledge_by_hwnd(self._perch_hwnd) or self._perch_rect
             if ledge is not None:
@@ -934,6 +1021,15 @@ class PetWindow(QWidget):
                 return None  # already settled up high — stay put
             geo = self._screen_geo()
             return QPointF(geo.right() - self.width() - 14, geo.bottom() - self.height() + 1)
+        if st == "sleep" and self._bed_target is not None:
+            a = self._bed_target.anchor_point()
+            return QPointF(a.x() - self.width() / 2, a.y() - self.height() * 0.55)
+        if st == "sniff" and self._bowl_target is not None:
+            a = self._bowl_target.anchor_point()
+            return QPointF(a.x() - self.width() / 2, a.y() - self.height() + 4)
+        if st in ("play", "groom") and self._toy_target is not None:
+            a = self._toy_target.anchor_point()
+            return QPointF(a.x() - self.width() / 2, a.y() - self.height() + 4)
         if st == "gift_bring":
             c = QCursor.pos()
             return QPointF(c.x() - self.width() / 2, self.ground_y())
@@ -1032,7 +1128,9 @@ class PetWindow(QWidget):
                         self._pick_perch_target(ledge)
                         self.brain.state_left = max(self.brain.state_left, 2.5)
                 target = None
-        if target is not None and st not in ("sleep", "sit", "eat", "drink", "picked"):
+        _motion_ok = st not in ("sleep", "sit", "eat", "drink", "picked") or \
+            (st == "sleep" and self._bed_target is not None)
+        if target is not None and _motion_ok:
             dx, dy = target.x() - self._xf, target.y() - self._yf
             dist = math.hypot(dx, dy)
             if dist > 4:
@@ -1053,6 +1151,18 @@ class PetWindow(QWidget):
                         self.bond.add_milestone("First window perch! 🪟", "🪟")
                     self._bond_gain("perch")
                     self.say("☁️ perch!", 1.0) if self.rng.random() < .4 else None
+                if st == "sniff" and self._bowl_target is not None:
+                    if time.monotonic() - self._last_bowl > 45:
+                        self._last_bowl = time.monotonic()
+                        self.brain.stats["hunger"] = min(100, self.brain.stats["hunger"] + 20)
+                        self.brain.set_state("eat", short=True)
+                        self.particles.crumbs(3)
+                        self.say("🍽 snack time!", 1.4)
+                    self._bowl_target = None
+                if st == "play" and self._toy_target is not None:
+                    self.hearts(3); self._bond_gain("play"); self._toy_target = None
+                if st == "groom" and self._toy_target is not None:
+                    self.sparkles(4); self._toy_target = None
                 if st == "gift_bring":
                     self._deliver_gift()
                 if st == "focus_buddy":
@@ -1117,7 +1227,11 @@ class PetWindow(QWidget):
         cur = QCursor.pos()
         look = (max(-1, min(1, (cur.x() - self.center().x()) / 130)),
                 max(-1, min(1, (cur.y() - self.center().y()) / 160)))
-        blink = (time.monotonic() % 3.9) < 0.13
+        _bt = time.monotonic()
+        blink = 1.0 if (_bt % 3.9) < 0.12 else 0.0
+        if _bt < self._slow_blink_until:  # affectionate slow blink (double-click)
+            _u = max(0.0, min(1.0, 1.0 - (_bt - (self._slow_blink_until - 0.9)) / 0.9))
+            blink = max(blink, math.sin(math.pi * _u))
         happy = self.brain.stats["happiness"] > 72 or st == "petted"
         cfg = dict(self.cfg); cfg["_look"] = look
         cfg["_state_t"] = time.monotonic() - self._state_since
@@ -1126,6 +1240,7 @@ class PetWindow(QWidget):
         cfg["_tail_spring"] = self._springs["tail"].x
         cfg["_acc_bounce"] = self._springs["acc"].x
         cfg["_drag_tilt"] = self._springs["tilt"].x
+        cfg["_pose"] = dict(self._blender.current)
         if self.brain.state == "focus_buddy":
             cfg["_focus_prop"] = "mug" if len(self.name) % 2 == 0 else "book"
         # How far the window floats above its screen's floor (0 grounded,
@@ -1162,6 +1277,20 @@ class PetWindow(QWidget):
 
     def _draw_particles(self, p, t):
         self.particles.draw(p, self.width(), self.height())
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dropEvent(self, e):
+        paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if paths and self.manager is not None and hasattr(self.manager, "import_media"):
+            self.manager.import_media(paths)
+            e.acceptProposedAction()
+        else:
+            e.ignore()
 
     # ------------------------------------------------------------ mouse
     def mousePressEvent(self, e):
@@ -1215,6 +1344,7 @@ class PetWindow(QWidget):
 
     def mouseDoubleClickEvent(self, e):
         self.brain.set_state("play"); self.hearts(4); self.play_sound("excited")
+        self._slow_blink_until = time.monotonic() + 0.9  # affectionate slow blink
         e.accept()
 
     def set_click_through(self, on):

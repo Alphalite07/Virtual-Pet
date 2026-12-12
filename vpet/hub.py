@@ -108,44 +108,213 @@ def random_greet(pet):
     ])
 
 
+def phase_for_hour(hour):
+    """Time-of-day diorama phase for a local hour 0-23."""
+    h = int(hour) % 24
+    if 5 <= h < 8:
+        return "sunrise"
+    if 8 <= h < 17:
+        return "day"
+    if 17 <= h < 21:
+        return "sunset"
+    return "night"
+
+
 # ================================================================ Hub window
 try:
-    from PyQt6.QtCore import Qt, QTimer
-    from PyQt6.QtGui import QPixmap
+    from PyQt6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QTimer
+    from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap
     from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog,
-                                 QFrame, QGridLayout, QHBoxLayout, QInputDialog,
-                                 QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                                 QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout,
+                                 QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                  QProgressBar, QPushButton, QScrollArea, QSlider,
                                  QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
     from .creator import PreviewWidget
+    from .icons import icon_pixmap, set_button_icon
     from .renderer import render_pixmap
 
+    class ProgressRing(QWidget):
+        """Custom-painted circular progress ring (focus timer / bond XP)."""
+        def __init__(self, size=72):
+            super().__init__()
+            self.setFixedSize(size, size)
+            self.fraction = 0.0
+            self.center_text = ""
+            self.color = QColor("#6DA34D")
+            self.track = QColor(0, 0, 0, 30)
+
+        def set_fraction(self, frac, text=""):
+            self.fraction = max(0.0, min(1.0, float(frac)))
+            self.center_text = text
+            self.update()
+
+        def paintEvent(self, _):
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            r = min(self.width(), self.height()) / 2 - 6
+            rect = self.rect().adjusted(6, 6, -6, -6)
+            p.setPen(QPen(self.track, 7))
+            p.drawArc(rect, 0, 360 * 16)
+            p.setPen(QPen(self.color, 7))
+            p.setCapStyle(Qt.PenCapStyle.RoundCap) if hasattr(p, "setCapStyle") else None
+            p.drawArc(rect, 90 * 16, -int(self.fraction * 360 * 16))
+            if self.center_text:
+                p.setPen(QColor(self.palette().color(self.foregroundRole())) if False else QColor("#888888"))
+                from PyQt6.QtGui import QFont as _QF
+                p.setFont(_QF("Segoe UI", 11, _QF.Weight.Bold))
+                p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.center_text)
+            p.end()
+
+    class DioramaWidget(QWidget):
+        """Cozy time-of-day room backdrop with the live pet preview inside."""
+        PHASES = {
+            "sunrise": ("#FFE3C2", "#FFB98A", "#F7C59F", "#E8B4B8"),
+            "day":     ("#DFF3FF", "#FFF3D6", "#CDEBC0", "#A8D8A8"),
+            "sunset":  ("#FFD9B0", "#FF9E7A", "#F2A65A", "#9A7BB8"),
+            "night":   ("#141B2D", "#1E2A44", "#2C3E63", "#1F2A1F"),
+        }
+
+        def __init__(self):
+            super().__init__()
+            self.setFixedSize(340, 300)
+            self.phase = "day"
+            self._preview = None
+
+        def set_preview(self, widget):
+            self._preview = widget
+            widget.setParent(self)
+            self._place_preview()
+
+        def _place_preview(self):
+            if self._preview is not None:
+                self._preview.move((self.width() - self._preview.width()) // 2,
+                                   self.height() - self._preview.height() - 8)
+
+        def resizeEvent(self, e):
+            self._place_preview()
+            super().resizeEvent(e)
+
+        def set_phase(self, phase):
+            if phase != self.phase:
+                self.phase = phase
+                self.update()
+
+        def paintEvent(self, _):
+            sky1, sky2, hill1, hill2 = self.PHASES.get(self.phase, self.PHASES["day"])
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            grad = QLinearGradient(0, 0, 0, self.height())
+            grad.setColorAt(0.0, QColor(sky1)); grad.setColorAt(1.0, QColor(sky2))
+            p.fillRect(self.rect(), grad)
+            p.setPen(Qt.PenStyle.NoPen)
+            if self.phase == "night":
+                p.setBrush(QColor("#F5F0D6"))
+                p.drawEllipse(self.width() - 92, 26, 34, 34)
+                p.setBrush(QColor(sky1))
+                p.drawEllipse(self.width() - 82, 20, 30, 30)
+                p.setBrush(QColor(255, 255, 255, 200))
+                import random as _r
+                rnd = _r.Random(42)
+                for _ in range(36):
+                    p.drawEllipse(rnd.randrange(6, self.width() - 8), rnd.randrange(6, 150), 2, 2)
+            else:
+                p.setBrush(QColor(255, 214, 140, 210))
+                p.drawEllipse(self.width() - 110, 30, 52, 52)
+                p.setBrush(QColor(255, 255, 255, 140))
+                for (cx, cy, s) in [(40, 48, 1.0), (150, 30, 0.7), (230, 66, 0.85)]:
+                    p.drawEllipse(int(cx), int(cy), int(74 * s), int(20 * s))
+            p.setBrush(QColor(hill2))
+            p.drawEllipse(-60, self.height() - 130, self.width() + 140, 240)
+            p.setBrush(QColor(hill1))
+            p.drawEllipse(-40, self.height() - 92, self.width() + 90, 220)
+            p.end()
+
     class CompanionHub(QDialog):
+        def dragEnterEvent(self, e):
+            if e.mimeData().hasUrls():
+                e.acceptProposedAction()
+            else:
+                e.ignore()
+
+        def dropEvent(self, e):
+            paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+            if paths and hasattr(self.manager, "import_media"):
+                self.manager.import_media(paths)
+                e.acceptProposedAction()
+                return
+            e.ignore()
+
         def __init__(self, manager, parent=None):
-            super().__init__(parent)
+            super().__init__(parent, Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.setAcceptDrops(True)
             self.manager = manager
             self.setWindowTitle("VPet — Companion Hub")
             self.setMinimumSize(1020, 680)
             self.resize(1080, 720)
             self._llm_queue = queue.SimpleQueue()
             self._active_pet = None
+            self._drag_off = None
+            self._maximized = False
+            dark = bool(getattr(manager, "settings", {}).get("theme_dark", False))
+            icon_c = "#F2F4F3" if dark else "#181A19"
 
-            root = QHBoxLayout(self); root.setContentsMargins(0, 0, 0, 0); root.setSpacing(0)
+            outer = QVBoxLayout(self); outer.setContentsMargins(14, 14, 14, 14)
+            card = QFrame(); card.setObjectName("hubCard")
+            from PyQt6.QtWidgets import QGraphicsDropShadowEffect
+            shadow = QGraphicsDropShadowEffect(card)
+            shadow.setBlurRadius(28); shadow.setOffset(0, 5)
+            shadow.setColor(QColor(20, 16, 10, 90))
+            card.setGraphicsEffect(shadow)
+            outer.addWidget(card)
+            self._hub_card = card
+            card_lay = QVBoxLayout(card); card_lay.setContentsMargins(0, 0, 0, 0); card_lay.setSpacing(0)
+
+            # ---- custom titlebar (drag, status pill, search/theme/min/max/close) ----
+            bar = QWidget(); bar.setObjectName("hubTitlebar"); bar.setFixedHeight(46)
+            self._titlebar = bar
+            bl = QHBoxLayout(bar); bl.setContentsMargins(14, 6, 10, 6); bl.setSpacing(8)
+            mark = QLabel(); mark.setPixmap(icon_pixmap("paw", 22, "#6DA34D")); bl.addWidget(mark)
+            tlabel = QLabel("VPet Companion Hub"); tlabel.setObjectName("h2"); bl.addWidget(tlabel)
+            self._status_pill = QLabel("no pets yet", objectName="badge"); bl.addWidget(self._status_pill)
+            bl.addStretch(1)
+            self._theme_btn = QPushButton(); self._theme_btn.setObjectName("titleBtn")
+            self._theme_btn.clicked.connect(self._toggle_theme_from_hub)
+            self._search_btn = QPushButton(); self._search_btn.setObjectName("titleBtn")
+            self._search_btn.clicked.connect(lambda: self.manager.open_palette()
+                                             if hasattr(self.manager, "open_palette") else None)
+            self._min_btn = QPushButton(); self._min_btn.setObjectName("titleBtn")
+            self._min_btn.clicked.connect(self.showMinimized)
+            self._max_btn = QPushButton(); self._max_btn.setObjectName("titleBtn")
+            self._max_btn.clicked.connect(self._toggle_maximized)
+            self._close_btn = QPushButton(); self._close_btn.setObjectName("titleBtn")
+            self._close_btn.clicked.connect(self.hide)
+            for b in (self._search_btn, self._theme_btn, self._min_btn, self._max_btn, self._close_btn):
+                bl.addWidget(b)
+            card_lay.addWidget(bar)
+            self._refresh_chrome_icons(dark)
+
+            body = QHBoxLayout(); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(0)
             side = QWidget(); side.setObjectName("hubSidebar"); side.setFixedWidth(216)
-            sl = QVBoxLayout(side); sl.setContentsMargins(14, 16, 14, 14); sl.setSpacing(6)
-            title = QLabel("🐾 VPet"); title.setObjectName("h1"); sl.addWidget(title)
-            sl.addWidget(QLabel("Companion Hub", objectName="hint"))
-            sl.addSpacing(10)
+            sl = QVBoxLayout(side); sl.setContentsMargins(14, 14, 14, 14); sl.setSpacing(6)
+            sl.addWidget(QLabel("Your cozy corner of the desktop", objectName="hint"))
+            sl.addSpacing(8)
             self.nav_group = QButtonGroup(self); self.nav_group.setExclusive(True)
             self.stack = QStackedWidget()
-            for i, (label, builder) in enumerate([
-                    ("💬 Companion", self._build_companion),
-                    ("🐾 My Pets & Adopt", self._build_pets),
-                    ("🍅 Focus Studio", self._build_focus),
-                    ("📖 Journal & Wardrobe", self._build_journal),
-                    ("🎨 Packs & Settings", self._build_settings)]):
+            self._page_effect = QGraphicsOpacityEffect(self.stack)
+            self.stack.setGraphicsEffect(self._page_effect)
+            for i, (label, icon_name, builder) in enumerate([
+                    ("Companion", "chat", self._build_companion),
+                    ("My Pets & Adopt", "paw", self._build_pets),
+                    ("Focus Studio", "clock", self._build_focus),
+                    ("Journal & Wardrobe", "book", self._build_journal),
+                    ("Packs & Settings", "gear", self._build_settings)]):
                 b = QPushButton(label); b.setObjectName("navBtn"); b.setCheckable(True)
-                b.clicked.connect(lambda _=False, idx=i: self.stack.setCurrentIndex(idx))
+                try:
+                    set_button_icon(b, icon_name, 18, "#6DA34D")
+                except Exception:
+                    pass
+                b.clicked.connect(lambda _=False, idx=i: self._switch_page(idx))
                 self.nav_group.addButton(b, i)
                 sl.addWidget(b)
                 page = builder()
@@ -154,14 +323,121 @@ try:
             self._nav_buttons = [self.nav_group.button(i) for i in range(5)]
             if self._nav_buttons:
                 self._nav_buttons[0].setChecked(True)
-            root.addWidget(side)
-            root.addWidget(self.stack, 1)
+            # animated sidebar indicator (slides to the active nav button)
+            self._indicator = QFrame(side); self._indicator.setObjectName("navIndicator")
+            self._indicator.setFixedSize(3, 22); self._indicator.hide()
+            self._indicator_anim = QPropertyAnimation(self._indicator, b"pos", self)
+            self._indicator_anim.setDuration(190)
+            self._indicator_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            body.addWidget(side)
+            body.addWidget(self.stack, 1)
+            card_lay.addLayout(body, 1)
+            # resize grip (bottom-right corner)
+            self._grip = QPushButton("", self)
+            self._grip.setFixedSize(18, 18); self._grip.setObjectName("titleBtn")
+            self._grip.setCursor(Qt.CursorShape.SizeFDiagCursor)
+            self._grip.mousePressEvent = self._grip_press
+            self._grip.mouseMoveEvent = self._grip_move
+            self._grip.mouseReleaseEvent = lambda e: setattr(self, "_grip_off", None)
+            self._grip_off = None
             self._refresh_timer = QTimer(self)
             self._refresh_timer.timeout.connect(self._refresh_dynamic)
             self._refresh_timer.setInterval(800)
             self._llm_timer = QTimer(self)
             self._llm_timer.timeout.connect(self._drain_llm)
             self._llm_timer.setInterval(200)
+
+        # ------------------------------------------------------------ chrome helpers
+        def _refresh_chrome_icons(self, dark):
+            c = "#F2F4F3" if dark else "#181A19"
+            try:
+                set_button_icon(self._search_btn, "search", 17, c)
+                set_button_icon(self._theme_btn, "sun" if dark else "moon", 17, c)
+                set_button_icon(self._min_btn, "minus", 17, c)
+                set_button_icon(self._max_btn, "square", 15, c)
+                set_button_icon(self._close_btn, "x", 17, c)
+            except Exception:
+                logger.debug("chrome icon refresh failed", exc_info=True)
+
+        def _toggle_theme_from_hub(self):
+            dark = not bool(self.manager.settings.get("theme_dark", False))
+            if hasattr(self.manager, "_toggle_theme"):
+                self.manager._toggle_theme(dark)
+            self._refresh_chrome_icons(dark)
+
+        def _toggle_maximized(self):
+            if self.isMaximized():
+                self.showNormal(); self._maximized = False
+            else:
+                self.showMaximized(); self._maximized = True
+
+        def _switch_page(self, idx):
+            if idx == self.stack.currentIndex():
+                self._move_indicator(idx, animate=True)
+                return
+            from PyQt6.QtCore import QSequentialAnimationGroup
+            fade_out = QPropertyAnimation(self._page_effect, b"opacity", self)
+            fade_out.setDuration(80); fade_out.setStartValue(1.0); fade_out.setEndValue(0.0)
+            fade_in = QPropertyAnimation(self._page_effect, b"opacity", self)
+            fade_in.setDuration(170); fade_in.setStartValue(0.0); fade_in.setEndValue(1.0)
+            fade_in.setEasingCurve(QEasingCurve.Type.OutCubic)
+            group = QSequentialAnimationGroup(self)
+            group.addAnimation(fade_out); group.addAnimation(fade_in)
+            def _swap():
+                self.stack.setCurrentIndex(idx)
+            fade_out.finished.connect(_swap)
+            group.start()
+            self._move_indicator(idx, animate=True)
+
+        def _move_indicator(self, idx, animate=True):
+            if idx >= len(self._nav_buttons):
+                return
+            btn = self._nav_buttons[idx]
+            target = QPoint(3, btn.y() + (btn.height() - self._indicator.height()) // 2)
+            if self._indicator.isVisible() and animate:
+                self._indicator_anim.stop()
+                self._indicator_anim.setStartValue(self._indicator.pos())
+                self._indicator_anim.setEndValue(target)
+                self._indicator_anim.start()
+            else:
+                self._indicator.move(target)
+            self._indicator.show()
+            self._indicator.raise_()
+
+        # titlebar drag (frameless window)
+        def mousePressEvent(self, e):
+            if e.button() == Qt.MouseButton.LeftButton and not self.isMaximized():
+                bar_rect = self._titlebar.geometry()
+                if bar_rect.contains(e.pos()):
+                    self._drag_off = e.globalPosition().toPoint() - self.pos()
+                    e.accept(); return
+            super().mousePressEvent(e)
+
+        def mouseMoveEvent(self, e):
+            if self._drag_off is not None and e.buttons() & Qt.MouseButton.LeftButton:
+                self.move(e.globalPosition().toPoint() - self._drag_off)
+                e.accept(); return
+            super().mouseMoveEvent(e)
+
+        def mouseReleaseEvent(self, e):
+            self._drag_off = None
+            super().mouseReleaseEvent(e)
+
+        def _grip_press(self, e):
+            self._grip_off = (e.globalPosition().toPoint(), self.size())
+
+        def _grip_move(self, e):
+            if getattr(self, "_grip_off", None) and e.buttons() & Qt.MouseButton.LeftButton:
+                start_pos, start_size = self._grip_off
+                delta = e.globalPosition().toPoint() - start_pos
+                self.resize(max(self.minimumWidth(), start_size.width() + delta.x()),
+                            max(self.minimumHeight(), start_size.height() + delta.y()))
+
+        def resizeEvent(self, e):
+            super().resizeEvent(e)
+            if hasattr(self, "_grip"):
+                self._grip.move(self.width() - 26, self.height() - 26)
+                self._grip.raise_()
 
         # -------------------------------------------------------------- helpers
         def _pets(self):
@@ -190,10 +466,15 @@ try:
                 self._journal_timer.start()
                 self._refresh_journal_view()
             if focus_chat:
-                self.stack.setCurrentIndex(0)
                 if self._nav_buttons:
                     self._nav_buttons[0].setChecked(True)
+                self._switch_page(0)
                 self.chat_input.setFocus()
+            else:
+                self._move_indicator(self.stack.currentIndex(), animate=False)
+            dark = bool(self.manager.settings.get("theme_dark", False)) \
+                if hasattr(self.manager, "settings") else False
+            self._refresh_chrome_icons(dark)
 
         def closeEvent(self, e):
             self._refresh_timer.stop(); self._llm_timer.stop()
@@ -209,9 +490,12 @@ try:
             page = QWidget(); lay = QVBoxLayout(page); lay.setContentsMargins(18, 18, 18, 18); lay.setSpacing(12)
             hero, hl = self._card(lay)
             row = QHBoxLayout()
+            self.diorama = DioramaWidget()
             self.preview = PreviewWidget()
+            self.preview.transparent_bg = True
             self.preview._packs = getattr(self.manager, "sprite_packs", {})
-            row.addWidget(self.preview)
+            self.diorama.set_preview(self.preview)
+            row.addWidget(self.diorama)
             info = QVBoxLayout()
             self.pet_combo = QComboBox()
             self.pet_combo.currentIndexChanged.connect(lambda _i: self._select_pet(self._combo_pet()))
@@ -221,14 +505,23 @@ try:
             self.hero_meta = QLabel("", objectName="hint")
             info.addWidget(self.hero_name); info.addWidget(self.hero_meta)
             self.hero_bar = QProgressBar(); self.hero_bar.setRange(0, 100)
-            info.addWidget(self.hero_bar)
+            self.bond_ring = ProgressRing(64)
+            bar_row = QHBoxLayout()
+            bar_row.addWidget(self.bond_ring); bar_row.addWidget(self.hero_bar, 1)
+            info.addLayout(bar_row)
             qa = QHBoxLayout(); qa.setSpacing(8)
-            for label, fn in [("♥ Pet", lambda: self._quick("pet")), ("🍽 Feed", lambda: self._quick("feed")),
-                              ("🎾 Play", lambda: self._quick("play")), ("🔴 Laser", lambda: self._quick("laser")),
-                              ("💤 Sleep", lambda: self._quick("sleep"))]:
-                b = QPushButton(label); b.setObjectName("pillBtn"); b.setCheckable(label.startswith("🔴"))
+            for label, icon_name, fn in [("Pet", "heart", lambda: self._quick("pet")),
+                                         ("Feed", "bowl", lambda: self._quick("feed")),
+                                         ("Play", "ball", lambda: self._quick("play")),
+                                         ("Laser", "laser", lambda: self._quick("laser")),
+                                         ("Sleep", "moon", lambda: self._quick("sleep"))]:
+                b = QPushButton(label); b.setObjectName("pillBtn"); b.setCheckable(icon_name == "laser")
+                try:
+                    set_button_icon(b, icon_name, 16, "#6DA34D")
+                except Exception:
+                    pass
                 b.clicked.connect(fn); qa.addWidget(b)
-                if label.startswith("🔴"):
+                if icon_name == "laser":
                     self._hero_laser_btn = b
             info.addLayout(qa)
             info.addStretch(1)
@@ -275,6 +568,14 @@ try:
             self.hero_bar.setRange(0, need if need else max(1, into))
             self.hero_bar.setValue(int(into))
             self.hero_bar.setFormat(f"{pet.bond.xp:.0f} XP" + (f" — {int(need - into)} to Lv {lvl + 1}" if need else " (max)"))
+            if hasattr(self, "bond_ring"):
+                self.bond_ring.set_fraction((into / need) if need else 1.0, f"Lv{lvl}")
+            if hasattr(self, "diorama"):
+                from datetime import datetime as _dt
+                self.diorama.set_phase(phase_for_hour(_dt.now().hour))
+            if hasattr(self, "_status_pill"):
+                mood = "😴" if s["sleepiness"] > 75 else "😸" if s["happiness"] > 70 else "😊"
+                self._status_pill.setText(f"{pet.name} {mood} · Lv {lvl}")
             if hasattr(self, "_hero_laser_btn"):
                 self._hero_laser_btn.setChecked(bool(self.manager.laser_active())
                                                 if hasattr(self.manager, "laser_active") else False)
@@ -525,7 +826,7 @@ try:
             row.addWidget(b)
             cl.addLayout(row)
             row2 = QHBoxLayout()
-            self.focus_pause_btn = QPushButton("⏸ Pause"); self.focus_pause_btn.setObjectName("pillBtn")
+            self.focus_pause_btn = QPushButton("Pause"); self.focus_pause_btn.setObjectName("pillBtn")
             self.focus_pause_btn.clicked.connect(self.manager.toggle_focus_pause)
             stop = QPushButton("⏹ Stop"); stop.setObjectName("pillBtn")
             stop.clicked.connect(self.manager.stop_focus)
@@ -539,10 +840,82 @@ try:
             self.focus_break_check.toggled.connect(self.manager._toggle_focus_break)
             row2.addWidget(self.focus_break_check)
             cl.addLayout(row2)
+            self.focus_ring = ProgressRing(84)
+            frow = QHBoxLayout()
+            frow.addWidget(self.focus_ring)
             self.focus_status = QLabel("No session running — pick a preset to begin.", objectName="hint")
-            cl.addWidget(self.focus_status)
+            frow.addWidget(self.focus_status, 1)
+            cl.addLayout(frow)
+
+            # ambient soundscape mixer (procedural loops)
+            snd_card, snd_lay = self._card(cl)
+            snd_lay.addWidget(QLabel("🌧 Soundscape mixer", objectName="h2"))
+            from .soundscape import LAYERS as _LAYERS
+            self._snd_master = QCheckBox("Soundscape on")
+            self._snd_master.setChecked(bool(self.manager.settings.get("soundscape_enabled", False)))
+            self._snd_master.toggled.connect(self.manager._toggle_soundscape)
+            snd_lay.addWidget(self._snd_master)
+            for layer in _LAYERS:
+                srow = QHBoxLayout()
+                srow.addWidget(QLabel(layer.capitalize()))
+                sl = QSlider(Qt.Orientation.Horizontal)
+                sl.setRange(0, 100)
+                vols = getattr(self.manager, "soundscape", None)
+                base = vols.volumes.get(layer, 0.5) if vols else 0.5
+                sl.setValue(int(base * 100))
+                sl.valueChanged.connect(lambda v, L=layer: self.manager.set_soundscape_volume(L, v / 100.0))
+                srow.addWidget(sl, 1)
+                snd_lay.addLayout(srow)
+
+            # daily to-dos & habits
+            todo_card, todo_lay = self._card(cl)
+            todo_lay.addWidget(QLabel("✅ Daily to-dos & habits", objectName="h2"))
+            todo_lay.addWidget(QLabel("Checking one off makes your buddy celebrate (+Bond XP & a treat).", objectName="hint"))
+            todo_row = QHBoxLayout()
+            self.todo_input = QLineEdit()
+            self.todo_input.setPlaceholderText("Add a task… e.g. Ship the thing 🚀")
+            self.todo_input.returnPressed.connect(self._add_todo_from_input)
+            add_btn = QPushButton("Add"); add_btn.setObjectName("primaryBtn")
+            add_btn.clicked.connect(self._add_todo_from_input)
+            todo_row.addWidget(self.todo_input, 1); todo_row.addWidget(add_btn)
+            todo_lay.addLayout(todo_row)
+            self.todo_list = QListWidget()
+            self.todo_list.setFixedHeight(128)
+            self.todo_list.itemChanged.connect(self._todo_item_changed)
+            self._todo_updating = False
+            todo_lay.addWidget(self.todo_list)
             cl.addStretch(1)
-            return page
+            self._refresh_todos()
+            scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(page)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            return scroll
+
+        def _add_todo_from_input(self):
+            text = self.todo_input.text().strip()
+            if not text:
+                return
+            self.manager.add_todo(text)
+            self.todo_input.clear()
+            self._refresh_todos()
+
+        def _todo_item_changed(self, item):
+            if getattr(self, "_todo_updating", False):
+                return
+            row = self.todo_list.row(item)
+            self.manager.toggle_todo(row, item.checkState() == Qt.CheckState.Checked)
+            self._refresh_todos()
+
+        def _refresh_todos(self):
+            if not hasattr(self, "todo_list"):
+                return
+            self._todo_updating = True
+            self.todo_list.clear()
+            for entry in (self.manager.settings.get("todos") or []):
+                item = QListWidgetItem(entry.get("text", ""))
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked if entry.get("done") else Qt.CheckState.Unchecked)
+                self.todo_list.addItem(item)
+            self._todo_updating = False
 
         def _refresh_focus_stats(self):
             if not hasattr(self, "focus_status"):
@@ -554,10 +927,18 @@ try:
                 self.focus_status.setText(
                     f"{mode}: {t.label()}{' (paused)' if t.paused else ''} · "
                     f"sessions done: {t.sessions_done} · lifetime focus completions: {total} 🍅")
-                self.focus_pause_btn.setText("▶ Resume" if t.paused else "⏸ Pause")
+                self.focus_pause_btn.setText("Resume" if t.paused else "Pause")
+                frac = (t.remaining_s / t.total_s) if t.total_s else 0.0
+                self.focus_ring.set_fraction(frac, t.label())
             else:
                 self.focus_status.setText(
                     f"No session running · sessions done: {t.sessions_done} · lifetime: {total} 🍅")
+                self.focus_ring.set_fraction(0.0, "🍅")
+            if hasattr(self, "todo_list"):
+                sig = [(e.get("text"), e.get("done")) for e in (self.manager.settings.get("todos") or [])]
+                if getattr(self, "_todo_sig", None) != sig:
+                    self._todo_sig = sig
+                    self._refresh_todos()
 
         # -------------------------------------------------------------- Journal
         def _build_journal(self):
@@ -626,7 +1007,7 @@ try:
         def _build_settings(self):
             page = QWidget(); lay = QVBoxLayout(page); lay.setContentsMargins(18, 18, 18, 18); lay.setSpacing(12)
             lay.addWidget(QLabel("Packs & Settings", objectName="h1"))
-            lay.addWidget(QLabel("🎨 Sprite packs", objectName="h2"))
+            lay.addWidget(QLabel("Sprite packs", objectName="h2"))
             packs_row = QHBoxLayout()
             packs = getattr(self.manager, "sprite_packs", {}) or {}
             if packs:
@@ -651,7 +1032,7 @@ try:
             lay.addLayout(packs_row)
 
             card, cl = self._card(lay)
-            cl.addWidget(QLabel("⚙ Settings", objectName="h2"))
+            cl.addWidget(QLabel("Settings", objectName="h2"))
             s = self.manager.settings
             vol_row = QHBoxLayout()
             vol_row.addWidget(QLabel("Volume"))
@@ -671,12 +1052,14 @@ try:
                 ("Dark cozy theme", "theme_dark", self.manager._toggle_theme),
                 ("Launch at startup", "startup", self.manager._toggle_startup),
                 ("Show focus pill", "focus_pill", self.manager._toggle_focus_pill),
+                ("Co-Working buddy (typing rhythm, privacy-safe)", "cowork", self.manager._toggle_cowork),
+                ("Seasonal flair (snow/petals/leaves)", "seasonal", self.manager._toggle_seasonal),
             ]
             for label, key, fn in toggles:
                 cb = QCheckBox(label); cb.setChecked(bool(s.get(key, key in ("perch", "focus_pill"))))
                 cb.toggled.connect(fn)
                 cl.addWidget(cb)
-            cl.addWidget(QLabel("🤖 Optional AI chat (offline by default)", objectName="h2"))
+            cl.addWidget(QLabel("Optional AI chat (offline by default)", objectName="h2"))
             self.ai_enable_check = QCheckBox("Use OpenAI-compatible endpoint for free-form chat")
             self.ai_enable_check.setChecked(bool(s.get("ai_enabled", False)))
             self.ai_enable_check.toggled.connect(lambda on: self._save_ai())

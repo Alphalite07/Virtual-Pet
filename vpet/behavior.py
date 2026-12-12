@@ -16,7 +16,7 @@ STATES = ["idle", "walk", "run", "sit", "sleep", "wake", "stretch", "jump",
           "special", "picked", "brushed", "bathed",
           "perch_walk", "perch_sleep", "laser_chase", "laser_crouch",
           "focus_buddy", "trick_roll", "trick_backflip", "zoomies", "gift_bring",
-          "yawn_stretch", "sneeze", "chase_tail", "ruffle"]
+          "yawn_stretch", "sneeze", "chase_tail", "ruffle", "wall_climb", "cowork_tap"]
 
 _DUR = {"idle": (3, 7), "walk": (2.5, 6), "run": (2, 4), "sit": (3, 6),
         "sleep": (14, 26), "stretch": (1.6, 2.2), "jump": (0.7, 1.1),
@@ -30,7 +30,7 @@ _DUR = {"idle": (3, 7), "walk": (2.5, 6), "run": (2, 4), "sit": (3, 6),
         "focus_buddy": (30, 60), "trick_roll": (1.6, 2.2), "trick_backflip": (1.2, 1.8),
         "zoomies": (2.5, 4), "gift_bring": (4, 7),
         "yawn_stretch": (2.2, 3.2), "sneeze": (0.9, 1.2),
-        "chase_tail": (2.0, 3.0), "ruffle": (1.4, 2.0)}
+        "chase_tail": (2.0, 3.0), "ruffle": (1.4, 2.0), "wall_climb": (3, 5), "cowork_tap": (2, 4)}
 
 class PetBrain:
     def __init__(self, breed, personality="playful", rng=None, stats=None):
@@ -168,6 +168,9 @@ class PetBrain:
         if ctx.get("focus_active"):
             self.set_state("focus_buddy")
             return self.state
+        if ctx.get("cowork_rate", 0) >= 3:
+            self.set_state("cowork_tap")
+            return self.state
         # urgent needs
         if s["energy"] < 16 or s["sleepiness"] > 88:
             self.set_state("sleep" if s["energy"] < 10 else "idle"); return self.state
@@ -212,6 +215,7 @@ class PetBrain:
             # climbers (curious/playful breeds & personalities) hop up to
             # window ledges; sleepy ones may nap up there
             w["perch_walk"] = 1.35 * (0.45 + self.eff("curious") + self.eff("play")) / 2
+            w["wall_climb"] = 0.7 * self.eff("curious")
             if s["sleepiness"] > 55 or s["energy"] < 30:
                 w["perch_sleep"] = 1.6 * self.pers.get("lazy", 1) * (0.5 + self.eff("curious"))
         tricks = [t for t in ctx.get("tricks", []) if t in STATES]

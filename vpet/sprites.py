@@ -169,6 +169,168 @@ def discover_default_packs():
     return discover_packs(default_pack_dirs())
 
 
+_IMAGE_EXTS = {".png", ".gif", ".webp", ".apng", ".jpg", ".jpeg", ".bmp"}
+
+
+def _sanitize_id(text):
+    import re
+    cleaned = re.sub(r"[^a-z0-9_-]+", "_", str(text).lower()).strip("_")
+    return cleaned or "imported_pack"
+
+
+def _unique_pack_dir(dest_root, base_id):
+    dest_root = Path(dest_root)
+    dest_root.mkdir(parents=True, exist_ok=True)
+    candidate = dest_root / base_id
+    n = 2
+    while candidate.exists():
+        candidate = dest_root / f"{base_id}_{n}"
+        n += 1
+    candidate.mkdir(parents=True)
+    return candidate
+
+
+def _cap_image(img, max_side=256):
+    w, h = img.width(), img.height()
+    m = max(w, h)
+    if m <= max_side or m == 0:
+        return img
+    from PyQt6.QtCore import Qt
+    s = max_side / m
+    return img.scaled(max(1, int(w * s)), max(1, int(h * s)),
+                      Qt.AspectRatioMode.IgnoreAspectRatio,
+                      Qt.TransformationMode.FastTransformation)
+
+
+def _write_manifest(pack_dir, pack_id, name, frame_w, frame_h, states):
+    manifest = {"id": pack_id, "name": name, "frame_w": int(frame_w),
+                "frame_h": int(frame_h), "fps": 8, "anchor": [0.5, 0.95],
+                "flip_horizontal": False, "states": states}
+    (Path(pack_dir) / "pack.json").write_text(
+        json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest
+
+
+def import_media(paths, dest_root):
+    """Import animated images / sprite sheets / Shimeji folders as packs.
+
+    Returns list of loaded SpritePack objects (malformed inputs are
+    logged and skipped, never raising)."""
+    from PyQt6.QtGui import QColor, QImage, QImageReader, QPainter
+    packs = []
+    for raw in paths:
+        path = Path(raw)
+        try:
+            if path.is_dir():
+                pack = _import_shimeji_folder(path, dest_root)
+            elif path.is_file() and path.suffix.lower() in _IMAGE_EXTS:
+                pack = _import_image_file(path, dest_root)
+            else:
+                logger.warning("skipping unsupported import: %s", path)
+                continue
+            if pack is not None:
+                packs.append(pack)
+        except Exception as e:
+            logger.warning("import failed for %s: %s", path, e)
+    return packs
+
+
+def _import_image_file(path, dest_root):
+    from PyQt6.QtGui import QColor, QImage, QImageReader, QPainter
+    reader = QImageReader(str(path))
+    if not reader.canRead():
+        raise PackError(f"cannot read {path}")
+    first = reader.read()
+    if first.isNull():
+        raise PackError(f"empty image {path}")
+    # collect remaining frames by sequential reads (jumpToImage is
+    # unreliable across Qt image plugins; read() advances frame by frame)
+    _seq = [first]
+    while len(_seq) < 120:
+        nxt = reader.read()
+        if nxt.isNull():
+            break
+        _seq.append(nxt)
+    frame_count = len(_seq)
+    base_id = _sanitize_id(path.stem)
+    pack_dir = _unique_pack_dir(dest_root, base_id)
+    if frame_count > 1:
+        frames = [_cap_image(f) for f in _seq]
+        fw = max(f.width() for f in frames); fh = max(f.height() for f in frames)
+        sheet = QImage(fw * len(frames), fh, QImage.Format.Format_ARGB32)
+        sheet.fill(QColor(0, 0, 0, 0))
+        pp = QPainter(sheet)
+        for i, fr in enumerate(frames):
+            pp.drawImage(i * fw, 0, fr)
+        pp.end()
+        sheet.save(str(pack_dir / "sheet.png"))
+        fname = "sheet.png"
+        states = {
+            "idle": {"file": fname, "col": 0, "row": 0, "frames": 1},
+            "walk": {"file": fname, "col": 0, "row": 0, "frames": len(frames)},
+            "happy": {"file": fname, "col": 0, "row": 0, "frames": len(frames)},
+        }
+    else:
+        img = _cap_image(first)
+        fw, fh = img.width(), img.height()
+        img.save(str(pack_dir / "sheet.png"))
+        fname = "sheet.png"
+        states = {"idle": {"file": fname, "col": 0, "row": 0, "frames": 1}}
+    manifest = _write_manifest(pack_dir, base_id, path.stem, fw, fh, states)
+    return SpritePack(pack_dir, manifest)
+
+
+def _import_shimeji_folder(folder, dest_root):
+    from PyQt6.QtGui import QColor, QImage, QPainter
+    files = sorted(p for p in folder.rglob("*")
+                   if p.is_file() and p.suffix.lower() in _IMAGE_EXTS)
+    if not files:
+        raise PackError(f"no images in {folder}")
+    groups = {}
+    for f in files:
+        name = f.name.lower()
+        if "sleep" in name: key = "sleep"
+        elif "eat" in name or "food" in name: key = "eat"
+        elif "happy" in name or "jump" in name: key = "happy"
+        elif "picked" in name or "drag" in name or "fall" in name: key = "picked"
+        elif "focus" in name or "read" in name or "book" in name: key = "focus_buddy"
+        elif "walk" in name or "run" in name or "move" in name: key = "walk"
+        else: key = "idle"
+        groups.setdefault(key, []).append(f)
+    base_id = _sanitize_id(folder.name)
+    pack_dir = _unique_pack_dir(dest_root, base_id)
+    states = {}
+    frame_w = frame_h = 0
+    for key, group in groups.items():
+        imgs = []
+        for f in group:
+            img = QImage(str(f))
+            if img.isNull():
+                continue
+            imgs.append(_cap_image(img, max_side=160))
+        if not imgs:
+            continue
+        fh = max(im.height() for im in imgs)
+        fw = max(im.width() for im in imgs)
+        frame_w = max(frame_w, fw); frame_h = max(frame_h, fh)
+        sheet = QImage(fw * len(imgs), fh, QImage.Format.Format_ARGB32)
+        sheet.fill(QColor(0, 0, 0, 0))
+        pp = QPainter(sheet)
+        for i, im in enumerate(imgs):
+            pp.drawImage(i * fw, 0, im)
+        pp.end()
+        fname = f"{key}.png"
+        sheet.save(str(pack_dir / fname))
+        states[key] = {"file": fname, "col": 0, "row": 0, "frames": len(imgs)}
+    if not states:
+        raise PackError(f"no readable images in {folder}")
+    if "idle" not in states:
+        first = next(iter(states.values()))
+        states["idle"] = dict(first)
+    manifest = _write_manifest(pack_dir, base_id, folder.name, frame_w, frame_h, states)
+    return SpritePack(pack_dir, manifest)
+
+
 def draw_sprite_frame(painter, pack, state, t, facing, w, h, ground_frac=188 / 220):
     """Draw the current frame anchored into a w×h widget.  Returns True
     if a sprite was drawn (False = caller should use procedural)."""

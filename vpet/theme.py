@@ -30,7 +30,16 @@ _FONT = 'font-family: "Inter", "Segoe UI", "Noto Sans", sans-serif;'
 def _qss(c):
     return f"""
 QDialog, QWidget {{ background: {c['bg']}; color: {c['text']}; {_FONT} font-size: 13px; }}
-QWidget#hubSidebar {{ background: {c['sidebar']}; border-right: 1px solid {c['hairline']}; }}
+QWidget#hubSidebar {{ background: transparent; border-right: 1px solid {c['hairline']}; }}
+QWidget#hubTitlebar {{ background: transparent; }}
+QFrame#dioramaCard {{ background: transparent; }}
+QFrame#hubCard {{ background: {c['card']}; border: 1px solid {c['hairline']}; border-radius: 18px; }}
+QFrame#navIndicator {{ background: {c['accent']}; border-radius: 1px; }}
+QPushButton#titleBtn {{ background: transparent; border: none; border-radius: 8px; padding: 5px; }}
+QPushButton#titleBtn:hover {{ background: {c['button_hover']}; }}
+QFrame#paletteCard {{ background: {c['card']}; border: 1px solid {c['hairline']}; border-radius: 16px; }}
+QFrame#dioramaCard {{ background: {c['card']}; border: 1px solid {c['hairline']}; border-radius: 16px; }}
+QFrame#card:hover {{ border: 1px solid {c['accent']}; }}
 QFrame#card, QFrame#previewCard, QWidget#previewCard, QGroupBox {{
     background: {c['card']}; border: 1px solid {c['hairline']}; border-radius: 16px; }}
 QGroupBox {{ margin-top: 16px; padding-top: 10px; font-weight: 600; }}

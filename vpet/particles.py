@@ -128,6 +128,9 @@ class ParticleSystem:
                 continue
             if p.kind == "sweat":
                 p.vy += 0.55 * dt
+            elif p.kind in ("snow", "petal", "leaf"):
+                p.vy = min(p.vy + 0.06 * dt, 0.055)
+                p.x += math.sin(p.seed + p.age * 2.0) * 0.03 * dt
             elif p.kind == "crumb":
                 p.vy += 0.5 * dt
             elif p.kind == "confetti":
@@ -211,3 +214,21 @@ class ParticleSystem:
             elif p.kind == "speed":
                 painter.setPen(QPen(QColor(255, 255, 255, alpha), 2.0))
                 painter.drawLine(QPointF(x - p.size, y), QPointF(x, y))
+            elif p.kind == "snow":
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(QColor(255, 255, 255, alpha)))
+                painter.drawEllipse(QPointF(x, y), p.size * 0.32, p.size * 0.32)
+            elif p.kind in ("petal", "leaf"):
+                painter.save(); painter.translate(x, y); painter.rotate(p.rot % 360)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(QColor(245, 183, 205, alpha) if p.kind == "petal"
+                                        else QColor(232, 163, 61, alpha)))
+                painter.drawEllipse(QPointF(0, 0), p.size * 0.55, p.size * 0.3)
+                painter.restore()
+
+    def seasonal(self, kind, x=0.5, y=0.05):
+        colors = {"snow": "#FFFFFF", "petal": "#F5B7CD", "leaf": "#E8A33D", "sparkle": "#F5C542"}
+        self.spawn(kind, x, self.rng.uniform(0.0, 0.2),
+                   vx=self.rng.uniform(-0.02, 0.02), vy=self.rng.uniform(0.03, 0.05),
+                   life=self.rng.uniform(4.0, 7.0), size=self.rng.uniform(6, 11),
+                   color=colors.get(kind, "#FFFFFF"), vr=self.rng.uniform(-60, 60))

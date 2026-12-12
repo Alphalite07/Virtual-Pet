@@ -45,7 +45,8 @@ class PreviewWidget(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor("#fdf6e9"))
+        if not getattr(self, "transparent_bg", False):
+            p.fillRect(self.rect(), QColor("#fdf6e9"))
         breed = BREED_BY_ID[self.breed_id]
         cfg = dict(self.cfg)
         t = time.monotonic()

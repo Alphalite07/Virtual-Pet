@@ -1,7 +1,7 @@
 """Procedural skeletal-style pet renderer (QPainter, no static images).
 
-Every animal is drawn from articulated parts — body, head, ears/horns,
-snout, legs, tail, wings — whose joint angles are driven by the current
+Every animal is drawn from articulated parts â€” body, head, ears/horns,
+snout, legs, tail, wings â€” whose joint angles are driven by the current
 animation state and a gait phase.  That gives smooth walking cycles,
 tail wags, chewing, curled-up sleeping, head tilts, grooming paws,
 species quirks (trunks, antlers, wool, spikes, beaks...) and accessories,
@@ -10,9 +10,10 @@ all parameterised by breed + user customisation.
 from __future__ import annotations
 import math, random
 from PyQt6.QtCore import Qt, QPointF, QRectF
-from PyQt6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPixmap
+from PyQt6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPixmap, QRadialGradient
 from .data import FAMILIES
 from .motion import jump_pose
+from .rig import build_quad_rig, pose_for_state
 
 CANVAS_W, CANVAS_H, GROUND_Y = 280, 220, 188
 _LENGTHS = {"dachshund": 1.5, "corgi": 0.9, "ferret": 1.5, "otter": 1.4, "mouse": 1.45,
@@ -48,6 +49,21 @@ class _P:
             lum = (fill.red() * 299 + fill.green() * 587 + fill.blue() * 114) / 1000
             outline = fill.darker(124) if lum > 95 else fill.darker(108)
         self.pen(outline)
+
+    def blob_path(self, cx, cy, rx, ry, plump=0.08):
+        """Organic bezier silhouette: fuller cheeks/haunches, tapered top."""
+        from PyQt6.QtGui import QPainterPath
+        path = QPainterPath()
+        path.moveTo(cx - rx, cy)
+        path.cubicTo(cx - rx * .92, cy - ry * .82, cx - rx * .45, cy - ry, cx, cy - ry)
+        path.cubicTo(cx + rx * .45, cy - ry, cx + rx * .92, cy - ry * .82, cx + rx, cy)
+        path.cubicTo(cx + rx * (1 + plump), cy + ry * .30, cx + rx * .82, cy + ry * .82, cx, cy + ry)
+        path.cubicTo(cx - rx * .82, cy + ry * .85, cx - rx * (1 + plump), cy + ry * .28, cx - rx, cy)
+        return path
+
+    def blob(self, cx, cy, rx, ry, fill, plump=0.08):
+        self.fill_pen(fill)
+        self.p.drawPath(self.blob_path(cx, cy, rx, ry, plump))
 
     def soft_ell(self, x, y, rx, ry, col, rot=0.0):
         """Filled ellipse with no stroke (shadows, highlights, blush)."""
@@ -91,6 +107,7 @@ def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=
     acc_color, style (cartoon|kawaii|pixel|realistic), scale_mul, gender.
     """
     cfg = cfg or {}
+    blink = 1.0 if blink is True else float(blink or 0.0)  # float eyelid closure 0..1
     fam = FAMILIES[breed["family"]]
     fur = C(cfg.get("fur", breed["fur"]))
     belly = C(cfg.get("belly", breed.get("belly", "#f5ead9")))
@@ -142,7 +159,7 @@ def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=
             y_off -= jump_pose(cfg["_state_t"])[0]
         else:
             y_off -= abs(math.sin(t * 5.5)) * 20
-        leg_mode = "tucked"
+        # legs stay visible in the jump pose (FK front/back extension)
     elif state == "play" and breed["family"] == "rabbit":
         y_off -= abs(math.sin(t * 5.5)) * 20; leg_mode = "tucked"
     elif state == "play": y_off -= abs(math.sin(t * 4.2)) * 7
@@ -154,12 +171,17 @@ def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=
     elif state == "laser_crouch":
         # coiled spring about to pounce: low, wiggling, locked on target
         leg_mode = "sit"; head_drop = 10; body_rot = math.sin(t * 10) * 3
+    elif state == "cowork_tap":
+        leg_mode = "sit"; head_drop = 4
+        y_off -= abs(math.sin(t * 9)) * 3
     elif state == "focus_buddy":
         leg_mode = "sit"; head_drop = 6
     elif state == "zoomies":
         y_off -= abs(math.sin(t * 7)) * 9
     elif state == "trick_backflip":
         y_off -= abs(math.sin(t * 3.4)) * 26; leg_mode = "tucked"
+    elif state == "wall_climb":
+        body_rot = -72; leg_mode = "wall"
     if "_head_tilt" in cfg and state in ("idle", "look_cursor", "focus_buddy", "sit"):
         head_tilt = cfg["_head_tilt"]  # spring-smoothed cursor tracking
     if cfg.get("_excited"): y_off -= abs(math.sin(t * 6)) * 4
@@ -197,7 +219,14 @@ def draw_pet(painter: QPainter, breed, cfg=None, *, state="idle", t=0.0, facing=
     sh_alpha = int(74 * (1.0 - 0.55 * min(air, 1.0)))
     if sh_alpha > 4:
         d.soft_ell(140, GROUND_Y + 7, sh_rx, 7.5, QColor(62, 42, 22, sh_alpha))
-    if body_rot: painter.translate(140, GROUND_Y); painter.rotate(body_rot); painter.translate(-140, -GROUND_Y)
+    if body_rot:
+        if state == "wall_climb":
+            # rotate around the torso (not the ground pivot) so the vertical
+            # climbing silhouette stays inside the canvas
+            painter.translate(140, 120); painter.scale(0.82, 0.82); painter.rotate(body_rot)
+            painter.translate(-140, -120)
+        else:
+            painter.translate(140, GROUND_Y); painter.rotate(body_rot); painter.translate(-140, -GROUND_Y)
     if sy != 1.0:
         # pivot at the ground contact point so feet stay planted while the
         # body volume redistributes
@@ -286,23 +315,54 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     rx, ry = cx - body_w / 2, body_cy - 4  # tail root
 
     leg_w = max(11.0, body_h * 0.19)
+    # --- skeletal rig: FK pose drives legs + spline tail + head offsets ---
+    _rig = build_quad_rig(body_w, body_h, leg_len, 34 * head_mul)
+    _pose = cfg.get("_pose") or pose_for_state(state, t, phase, wag)
+    _fk = _rig.fk(_pose); _fk0 = _rig.fk({})
+
+    def _W(bone):
+        x, y, _r = _fk[bone]
+        return (cx + x, body_cy + y)
+
+    def _Wend(bone):
+        x, y = _rig.segment_end(bone, _pose)
+        return (cx + x, body_cy + y)
+
+    def _fk_leg(leg_bone, paw_bone, col, near_):
+        sx, sy = _W(leg_bone); kx, ky = _W(paw_bone); fx, fy = _Wend(paw_bone)
+        d.thick_line([(sx, sy - 7), (kx, ky)], col, leg_w)
+        d.thick_line([(kx, ky), (fx, fy - 2)], col, leg_w * 0.72)
+        d.ell(fx + 4, fy - 2, leg_w * 0.78, leg_w * 0.38, col)
+        if near_ and (leg_mode in ("sit", "dangle", "wall") or state == "trick_roll"):
+            d.soft_ell(fx + 7, fy - 3, 4.5, 3.2, C("#f2a3b8"))  # toe beans
+
     # far legs first
     if leg_mode not in ("tucked",):
-        _legs(d, cx, body_w, gy, leg_len, dark, light, phase, moving, leg_mode, t, state, fam, breed, leg_w=leg_w)
-    # tail (behind body)
-    _tail(d, breed, tail_type, rx, ry, wag, t, fur, belly, dark, pat_col, state)
-    # body
-    d.ell(cx, body_cy, body_w / 2, body_h / 2 * breathe, fur)
-    # belly
+        _fk_leg("leg_f_far", "paw_f_far", dark, False)
+        _fk_leg("leg_b_far", "paw_b_far", dark, False)
+    # tail: FK spline chain for flowing tails, legacy shapes for special tails
+    if tail_type in ("wag", "long", "swish", "short"):
+        _chain = [_W("tail_1"), _Wend("tail_1"), _Wend("tail_2"), _Wend("tail_3"), _Wend("tail_4")]
+        _widths = [10, 8, 6.5, 5]
+        for _i in range(4):
+            d.thick_line([_chain[_i], _chain[_i + 1]], fur, _widths[_i] * body_h / 74.0)
+        if breed["family"] == "axolotl":
+            _mx = (_chain[2][0] + _chain[4][0]) / 2; _my = (_chain[2][1] + _chain[4][1]) / 2
+            d.soft_ell(_mx, _my, 22, 8, QColor(242, 168, 192, 110), rot=-18)  # fin membrane
+    else:
+        _tail(d, breed, tail_type, rx, ry, wag, t, fur, belly, dark, pat_col, state)
+    # body: sculpted bezier blob with cel shadow + belly + top-light, clipped
+    d.blob(cx, body_cy, body_w / 2, body_h / 2 * breathe, fur, plump=0.07)
     p.save()
     clip = [QPointF(cx, body_cy)]
     from PyQt6.QtGui import QPainterPath
-    path = QPainterPath(); path.addEllipse(QRectF(cx - body_w/2, body_cy - body_h/2, body_w, body_h))
+    path = d.blob_path(cx, body_cy, body_w / 2, body_h / 2 * breathe, 0.07)
     p.setClipPath(path)
     belly_draw = belly if _is_light(belly) else fur.lighter(118)
     d.ell(cx + 6, bot - body_h * 0.16, body_w * .33, body_h * .24, belly_draw)
     _pattern_on(d, breed, pattern, cx, body_cy, body_w, body_h, pat_col, fur, belly, t)
-    # soft top-light so the body reads as a rounded volume, not a flat disc
+    _cel = fur.darker(116); _cel.setAlpha(52)
+    d.soft_ell(cx - body_w * .20, bot - body_h * .06, body_w * .34, body_h * .20, _cel)  # cel shadow mass
     d.soft_ell(cx - body_w * .16, top + body_h * .20, body_w * .28, body_h * .15,
                QColor(255, 255, 255, 26))
     p.restore()
@@ -329,15 +389,16 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
         p.drawRect(QRectF(cx + body_w * .44, top - 4, 6, body_h + 8))  # neck trim
         p.restore()
 
-    # near legs over body bottom edge
+    # near legs over body bottom edge (FK two-segment legs)
     if leg_mode != "tucked":
-        _legs(d, cx, body_w, gy, leg_len, fur, light, phase, moving, leg_mode, t, state, fam, breed, near=True, leg_w=leg_w)
+        _fk_leg("leg_f_near", "paw_f_near", fur, True)
+        _fk_leg("leg_b_near", "paw_b_near", fur, True)
 
     # ---- head --------------------------------------------------------------
     hx = cx + body_w / 2 - 4
     hy = top + 16 + head_drop + (2 if sleeping else 0)
     hr = 34 * head_mul
-    # keep the whole head inside the canvas — kawaii heads on long-legged
+    # keep the whole head inside the canvas â€” kawaii heads on long-legged
     # breeds otherwise clip ears/antlers/muzzle at the widget edges.
     # Clearance needed above hy differs by ear type (antler tips and
     # long ears reach ~2 head-radii above the head centre).
@@ -345,6 +406,10 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
                   "round": 1.15, "big": 1.28, "crest": 1.4}.get(ear_type, 1.3)
     hy = max(hy, hr * _ear_clear + 8)
     hx = min(hx, CANVAS_W - 8 - hr * 1.45)
+    # rig-driven head offset/tilt (FK delta from rest pose, damped)
+    _hx_f, _hy_f, _hrot_f = _fk["head"]; _hx0, _hy0, _hrot0 = _fk0["head"]
+    hx += (_hx_f - _hx0) * 0.55; hy += (_hy_f - _hy0) * 0.55
+    head_tilt += (_hrot_f - _hrot0) * 0.6
     hlen = 1.18 if cfg.get("style") == "realistic" else 1.0
     if breed["family"] == "horse": hlen = 1.35
     # mane for horses/donkeys: dark triangles down the back of the neck
@@ -361,8 +426,8 @@ def _draw_quad(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
         for a_deg in range(-160, 140, 30):
             ang = math.radians(a_deg)
             d.circ(math.cos(ang) * hr * .98, math.sin(ang) * hr * .82, hr * .20, fur.lighter(104))
-    # head shape
-    d.ell(0, 0, hr * hlen, hr * .88, fur)
+    # head shape: sculpted blob with wider cheeks
+    d.blob(0, 0, hr * hlen, hr * .88, fur, plump=0.16)
     # soft top-light + cheek/head tufts for a sculpted (not plain-ellipse) read
     d.soft_ell(-hr * .28, -hr * .42, hr * .42, hr * .24, QColor(255, 255, 255, 30))
     if breed["family"] in ("cat", "dog", "fox", "wolf") or fluffy:
@@ -569,7 +634,7 @@ def _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False,
             # ears below horns
             d.ell(ex - hr * .55, ey + hr * .55, hr * .26, hr * .16, col, rot=-18)
             d.ell(ex + hr * .5, ey + hr * .5, hr * .26, hr * .16, col, rot=18)
-            # horn sweeps from the skull, up and out — anchored at both
+            # horn sweeps from the skull, up and out â€” anchored at both
             # ends' base so it never floats as a detached hook
             arc_pts = []
             for i in range(9):
@@ -591,6 +656,12 @@ def _ear(d, ear_type, hr, fur, belly, dark, pat_col, t, state, breed, far=False,
             d.ell(ex - hr * .35, ey + hr * .5, hr * .24, hr * .15, col, rot=-16)
         elif not far:
             d.ell(ex - hr * .3, ey + hr * .45, hr * .3, hr * .18, col, rot=-14)
+    elif ear_type == "gills":
+        # axolotl external gill stalks fanning from the cheeks
+        for i, dy in enumerate((-hr * .34, -hr * .08, hr * .18)):
+            tipx = -hr * (1.08 if not far else 0.92)
+            d.thick_line([(-hr * .55, dy), (tipx, dy - hr * .10 + i * 2)], C("#f28aa0"), 4.5)
+            d.circ(tipx, dy - hr * .10 + i * 2, 3.2, C("#e58aa0"))
     elif ear_type == "crest":
         for i in range(4):
             d.thick_line([(ex + i * 7 - 10, ey + 4), (ex + i * 9 - 12, ey - 16 - (6 if i == 1 else 0))], fur, 5)
@@ -613,9 +684,14 @@ def _head_pattern(d, breed, pattern, pat_col, hr, belly):
 
 
 def _glossy_eye(d, ex, ey, er, eye_c, look=(0.0, 0.0)):
-    """Iris + pupil + two catchlights (main sparkle + faint bounce)."""
+    """Layered iris (radial gradient) + pupil + double catchlights."""
     lx, ly = look
-    d.circ(ex, ey, er, eye_c.lighter(122))
+    grad = QRadialGradient(ex + lx * 2.4 - er * .3, ey + ly * 2.0 - er * .3, max(2.0, er * 1.15))
+    grad.setColorAt(0.0, eye_c.lighter(155))
+    grad.setColorAt(0.55, eye_c)
+    grad.setColorAt(1.0, eye_c.darker(135))
+    d.p.setBrush(QBrush(grad)); d.pen(eye_c.darker(140))
+    d.p.drawEllipse(QPointF(ex, ey), er, er)
     d.circ(ex + lx * 2.4, ey + ly * 2.0, er * .55, C("#17110d"))
     d.circ(ex + lx * 2.4 + er * .34, ey + ly * 2.0 - er * .36, er * .28, C("#ffffff"))
     d.soft_ell(ex + lx * 2.4 - er * .32, ey + ly * 2.0 + er * .34, er * .16, er * .12,
@@ -626,7 +702,7 @@ def _face(d, breed, fam, hr, hlen, eye_c, dark, belly, state, t, blink, happy, c
     p = d.p
     ex, ey = hr * .42, -hr * .08
     er = 6.2 * eye_mul
-    closed = blink or state == "sleep"
+    closed = blink > .85 or state == "sleep"
     happy_eyes = happy or state == "petted" or state == "yawn_stretch"
     surprised = state == "picked"
     if surprised: er *= 1.45
@@ -651,16 +727,17 @@ def _face(d, breed, fam, hr, hlen, eye_c, dark, belly, state, t, blink, happy, c
             brow = dark.lighter(135)
             d.thick_line([(ex - er * .95, ey - er * 1.35), (ex, ey - er * 1.75),
                           (ex + er * .95, ey - er * 1.30)], brow, 2.0)
-        if cfg.get("_sleepy") and fur is not None:
-            # drowsy half-lid drooping over the top of the eye
+        _lid = blink if blink > .12 else (0.95 if cfg.get("_sleepy") else 0.0)
+        if _lid and fur is not None:
+            # partial eyelid (blink in progress / drowsy half-lid)
             from PyQt6.QtGui import QPainterPath
             p.save()
             clip = QPainterPath(); clip.addEllipse(QRectF(ex - er, ey - er, er * 2, er * 2))
             p.setClipPath(clip)
             p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(fur))
-            p.drawRect(QRectF(ex - er - 1, ey - er - 1, er * 2 + 2, er * 0.95))
+            p.drawRect(QRectF(ex - er - 1, ey - er - 1, er * 2 + 2, er * (0.25 + _lid * 0.85)))
             p.restore()
-            d.thick_line([(ex - er, ey - er * .05), (ex + er, ey - er * .05)], dark, 1.6)
+            d.thick_line([(ex - er, ey - er + er * (0.25 + _lid * 0.85)), (ex + er, ey - er + er * (0.25 + _lid * 0.85))], dark, 1.6)
     if ear_back:  # annoyed brow
         d.thick_line([(ex - er - 2, ey - er - 7), (ex + er + 2, ey - er - 2)], dark, 2.2)
     _mouth(d, breed, fam, hr, hlen, state, t, happy)
@@ -750,7 +827,7 @@ def _mouth(d, breed, fam, hr, hlen, state, t, happy):
 
 def _draw_focus_prop(d, kind, hx, hy, hr, gy):
     """Tiny steaming mug or open book for focus_buddy, anchored at the
-    front paws (quadruped caller) — stays inside canvas bounds."""
+    front paws (quadruped caller) â€” stays inside canvas bounds."""
     p = d.p
     if kind == "mug":
         x, y = hx + hr * .55, gy - 16
@@ -822,8 +899,9 @@ def _accessory(d, cfg, hx, topy, hr, fur, t=0.0, state="idle"):
         d.p.restore()
     elif acc == "bandana":
         x, y = hx - hr * .08, topy + hr * 1.66
-        d.poly([(x - 17, y), (x + 19, y + 3), (x + 3, y + 25)], col)
-        d.circ(x + 3, y + 25, 3, col.darker(115))
+        tip = 12 if state in ("sleep", "perch_sleep") else 25  # short tail when head is down low
+        d.poly([(x - 17, y), (x + 19, y + 3), (x + 3, y + tip)], col)
+        d.circ(x + 3, y + tip, 3, col.darker(115))
     elif acc == "crown":
         x, y = hx - hr * .05, topy + hr * .30
         d.poly([(x - hr * .48, y), (x - hr * .48, y - hr * .34), (x - hr * .24, y - hr * .12),
@@ -895,7 +973,7 @@ def _draw_round(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
         _fluff_edge(d, cx, cy, r * 2.1, r * 1.7, fur.lighter(107), sleeping)
     hx, hy = cx + r * .62, cy - r * .28 + head_drop * .5
     hr = r * .62 * head_mul
-    # ears/head-pattern are drawn in head-local coords — translate first
+    # ears/head-pattern are drawn in head-local coords â€” translate first
     # (previously they were drawn at the canvas origin: round pets had a
     # stray ear-blob in the top-left corner and no ears on their heads)
     d.p.save(); d.p.translate(hx, hy)
@@ -904,6 +982,9 @@ def _draw_round(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     if breed["family"] == "panda":
         d.circ(-hr * .7, -hr * .72, hr * .34, C("#35302c"))
     d.ell(0, 0, hr, hr * .9, fur)
+    if breed["family"] == "frog":
+        d.circ(-hr * .35, -hr * .78, hr * .36, fur)   # eye bumps
+        d.circ(hr * .42, -hr * .78, hr * .36, fur)
     _head_pattern(d, breed, pattern, pat_col, hr, belly)
     _ear(d, "round" if breed["family"] != "chinchilla" else "big", hr, fur, belly, dark,
          pat_col, t, state, breed, lag_override=cfg.get("_ear_lag"))
@@ -913,9 +994,11 @@ def _draw_round(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
         d.ell(hx + hr * .55, hy + hr * .42, bulge + 7, bulge * .7, fur.lighter(105))
     p = d.p
     ex, ey = hx + hr * .35, hy - hr * .08
+    if breed["family"] == "frog":
+        ex, ey = hx + hr * .42, hy - hr * .76
     er = 5.5 * eye_mul
     cfg2 = dict(cfg)
-    if blink or sleeping:
+    if blink > .85 or sleeping:
         d.thick_line([(ex - er, ey), (ex + er, ey)], dark, 2.4)
     elif happy or state == "petted":
         d.thick_line([(ex - er, ey + 2), (ex, ey - er * .8), (ex + er, ey + 2)], dark, 2.4)
@@ -925,6 +1008,10 @@ def _draw_round(d, breed, fam, fur, belly, dark, light, eye_c, pattern, pat_col,
     mz = hx + hr * .85
     eating = state == "eat"
     d.ell(mz, hy + hr * .28, hr * .24, hr * .15, belly)
+    if breed["family"] == "frog":
+        # signature wide smile across the muzzle
+        d.thick_line([(hx - hr * .1, hy + hr * .34), (hx + hr * .45, hy + hr * .48),
+                      (mz + hr * .1, hy + hr * .36)], dark, 2.2)
     if breed["family"] == "rabbit":
         d.circ(mz, hy + hr * .2, 3 + abs(math.sin(t * 10)) * 1.5, C("#f2a3b8"))
     else:
@@ -985,7 +1072,7 @@ def _draw_bird(d, breed, fam, fur, belly, dark, light, eye_c, state, t, phase,
         d.ell(hx, hy, hr, hr * .92, fur)
         ex, ey = hx + hr * .3, hy - hr * .12
         er = 5 * eye_mul
-        if blink or state == "sleep":
+        if blink > .85 or state == "sleep":
             d.thick_line([(ex - er, ey), (ex + er, ey)], dark, 2.2)
         elif happy or state == "petted":
             d.thick_line([(ex - er, ey + 2), (ex, ey - er * .8), (ex + er, ey + 2)], dark, 2.2)
@@ -1040,7 +1127,7 @@ def _draw_penguin(d, breed, fur, belly, dark, eye_c, state, t, phase, head_mul, 
     hr = 24 * head_mul
     d.ell(hx, hy, hr, hr * .92, fur)
     ex, ey = hx + hr * .28, hy - hr * .1
-    if blink or state == "sleep":
+    if blink > .85 or state == "sleep":
         d.thick_line([(ex-5, ey), (ex+5, ey)], dark, 2.2)
     elif state == "petted":
         d.thick_line([(ex-5, ey+2), (ex, ey-4), (ex+5, ey+2)], dark, 2.2)
@@ -1052,9 +1139,9 @@ def _draw_penguin(d, breed, fur, belly, dark, eye_c, state, t, phase, head_mul, 
 
 
 def render_pixmap(breed, cfg, state="idle", t=0.0, facing=1, w=CANVAS_W, h=CANVAS_H, look=(0,0), blink=False, happy=False):
-    """Render the full pet scaled into a w×h pixmap (device pixels).
+    """Render the full pet scaled into a wÃ—h pixmap (device pixels).
 
-    The painter is scaled to the requested size — without this, small
+    The painter is scaled to the requested size â€” without this, small
     pixmaps (tray icon, pixel style, thumbnails) showed a cropped zoom
     of the canvas corner instead of the whole animal."""
     pm = QPixmap(w, h); pm.fill(Qt.GlobalColor.transparent); pm.setDevicePixelRatio(1.0)

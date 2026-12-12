@@ -12,6 +12,7 @@ try:
     from PyQt6.QtGui import QBrush, QColor, QPainter
     from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
     from .bubbles import bubble_position
+    from .icons import set_button_icon
     from .theme import LIGHT as _L, DARK as _D
 
     class StatBar(QWidget):
@@ -39,9 +40,12 @@ try:
             p.end()
 
     class PetHUD(QWidget):
-        ACTIONS = [("feed", "🍽 Feed"), ("play", "🎾 Play"), ("laser", "🔴 Laser"),
-                   ("tricks", "✨ Tricks"), ("talk", "💬 Talk"),
-                   ("journal", "📖 Journal"), ("customize", "🎨 Edit")]
+        ACTIONS = [("feed", "Feed"), ("play", "Play"), ("laser", "Laser"),
+                   ("tricks", "Tricks"), ("talk", "Talk"), ("gif", "GIF"),
+                   ("journal", "Journal"), ("customize", "Edit")]
+        ACTION_ICONS = {"feed": "bowl", "play": "ball", "laser": "laser",
+                        "tricks": "sparkles", "talk": "chat", "gif": "video",
+                        "journal": "book", "customize": "pencil"}
 
         def __init__(self):
             super().__init__(None, Qt.WindowType.FramelessWindowHint
@@ -106,8 +110,13 @@ try:
                 return  # refresh() runs per-tick; don't churn stylesheets
             self._style_dark = bool(dark)
             c = _D if dark else _L
+            _rgb = QColor(c["card"])
+            _glass = f"rgba({_rgb.red()},{_rgb.green()},{_rgb.blue()},238)"
+            for _k, _ic in self.ACTION_ICONS.items():
+                if _k in self.action_buttons:
+                    set_button_icon(self.action_buttons[_k], _ic, 15, c["text"])
             self.setStyleSheet(
-                f"QFrame#hudCard {{ background: {c['card']}; border: 1px solid {c['border']};"
+                f"QFrame#hudCard {{ background: {_glass}; border: 1px solid {c['border']};"
                 f" border-radius: 16px; }}"
                 f"QLabel#badge {{ background: {c['button']}; border: 1px solid {c['border']};"
                 f" border-radius: 9px; padding: 2px 8px; font-size: 11px; font-weight: 600; }}"
@@ -123,7 +132,7 @@ try:
             for key, bar in self.bars.items():
                 bar.set_value(stats.get(key, 50))
             self._apply_card_style(dark)
-            self.action_buttons["laser"].setText("🔴 Laser ON" if laser_on else "🔴 Laser")
+            self.action_buttons["laser"].setText("Laser ON" if laser_on else "Laser")
             self.action_buttons["laser"].setChecked(False)
 
         def place_above(self, pet_rect, bounds):

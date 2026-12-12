@@ -1,7 +1,7 @@
 """VPet application manager: tray icon, multi-pet spawning, items,
 sounds, startup-on-boot and persistence glue."""
 from __future__ import annotations
-import logging, os, random, sys, uuid
+import logging, os, queue, random, sys, threading, uuid
 from pathlib import Path
 
 from PyQt6.QtCore import QLockFile, QTimer, Qt
@@ -12,15 +12,20 @@ from PyQt6.QtWidgets import (QApplication, QInputDialog, QMenu, QSlider, QSystem
 from . import storage
 from .audio import SoundPlayer, clamp01
 from .bubbles import ToastNotification
+from .cowork import CoworkService
 from .data import BREED_BY_ID
 from .focus import PRESETS, FocusPill, FocusTimer
+from .furniture import KINDS as FURNITURE_KINDS, FurnitureWindow, sanitize_furniture
 from .hub import CompanionHub
 from .ledges import ledge_by_hwnd, make_provider
+from .palette import CommandPalette
 from .pet_window import PetWindow, ItemWindow, _all_screen_bounds
 from .creator import PetCreatorDialog
 from .progression import build_journal_dialog
+from .recorder import capture_widget_frames, encode_gif
 from .renderer import render_pixmap
-from .sprites import discover_default_packs
+from .soundscape import LAYERS as SOUNDSCAPE_LAYERS, SoundscapePlayer
+from .sprites import discover_default_packs, import_media
 from .theme import apply_theme, menu_qss
 from .toys import LaserPointer
 
@@ -39,7 +44,35 @@ class PetManager:
         self.settings.setdefault("ai_enabled", False)
         self.settings.setdefault("ai_endpoint", "http://localhost:11434/v1/chat/completions")
         self.settings.setdefault("ai_model", "llama3.2")
+        self.settings.setdefault("cowork", False)
+        self.settings.setdefault("seasonal", True)
+        self.settings.setdefault("todos", [])
+        self.settings.setdefault("soundscape_enabled", False)
+        self.settings.setdefault("soundscape_volumes", {})
+        self.settings.setdefault("furniture", [])
         self._hub = None
+        self._save_cheer_at = {}
+        # co-working pulse service (opt-in, privacy-safe by design)
+        self.cowork = CoworkService(on_save=self._cowork_save,
+                                    on_work_minute=self._cowork_work_minute,
+                                    on_stretch=self._cowork_stretch)
+        if self.settings.get("cowork"):
+            self.cowork.start(app)
+        # ambient soundscape layers
+        _snd_dir = os.path.join(os.path.dirname(storage.data_path()), "soundscape")
+        self.soundscape = SoundscapePlayer(
+            _snd_dir, master_enabled=bool(self.settings.get("soundscape_enabled")),
+            volumes=self.settings.get("soundscape_volumes") or {})
+        # furniture props (persisted in settings)
+        self.furniture = []
+        for spec in sanitize_furniture(self.settings.get("furniture")):
+            self._spawn_furniture(spec)
+        # GIF capture job state
+        self._gif_job = None
+        self._gif_queue = queue.SimpleQueue()
+        self._gif_poll = QTimer(app)
+        self._gif_poll.timeout.connect(self._drain_gif_queue)
+        self._gif_poll.setInterval(200)
         self.pets = []
         self.items = []
         self.rng = random.Random()
@@ -78,6 +111,10 @@ class PetManager:
         self._focus_qttimer = QTimer(app)
         self._focus_qttimer.timeout.connect(self._focus_tick)
         self._focus_qttimer.setInterval(250)
+        # floating quick-command palette (Ctrl+Shift+Space poll)
+        self.palette = CommandPalette(self) if CommandPalette is not None else None
+        if self.palette is not None:
+            self.palette.start_hotkey()
         # One shared autosave timer for the whole menagerie (previously
         # every pet carried its own 15 s timer, all rewriting the file).
         self._save_timer = QTimer(app)
@@ -137,6 +174,12 @@ class PetManager:
         dark = bool(self.settings.get("theme_dark", False))
         return ToastNotification.show_toast(title, msg, icon=icon, duration=duration, dark=dark)
 
+    def open_palette(self):
+        if self.palette is not None:
+            self.palette.toggle()
+            return self.palette
+        return None
+
     def open_hub(self, pet=None, focus_chat=False):
         if CompanionHub is None:
             logger.warning("Companion Hub unavailable on this platform")
@@ -181,6 +224,7 @@ class PetManager:
         item = ItemWindow(kind, name, icon, (x, y), vel)
         item.on_done = self._item_done
         item.ledges_provider = self.get_ledges
+        item.furniture_provider = self.furniture_rects
         item.show()
         self.items.append(item)
         pet.target_item = item
@@ -230,6 +274,21 @@ class PetManager:
     # ------------------------------------------------------------- sprites & journal
     def get_sprite_pack(self, pack_id):
         return self.sprite_packs.get(pack_id) if pack_id else None
+
+    def import_media(self, paths):
+        """Drag-and-drop import (GIF/APNG/WebP/sheets/Shimeji folders)
+        into the per-user packs dir; registers packs immediately."""
+        dest = Path(storage.data_path()).parent / "packs"
+        packs = import_media(paths, dest)
+        for pack in packs:
+            self.sprite_packs[pack.id] = pack
+        if packs:
+            self.toast("Sprite pack imported! 🎨",
+                       ", ".join(p.name for p in packs) + " — reopen the Creator/Hub packs to use it.",
+                       icon="🎨", duration=5.0)
+        else:
+            self.toast("Nothing imported", "Those files couldn't be used as sprite packs.", icon="⚠️")
+        return packs
 
     def open_journal(self, pet):
         dlg = build_journal_dialog(pet.journal_snapshot(), None)
@@ -329,6 +388,187 @@ class PetManager:
             return False  # hushed while focusing (completion chime bypasses via audio.play)
         return self.audio.play_family(family_id, mood)
 
+    # ------------------------------------------------------------- co-working
+    def cowork_rate(self):
+        return self.cowork.rate() if hasattr(self, "cowork") else 0.0
+
+    def _cowork_save(self):
+        import time as _time
+        for pet in self.pets:
+            if pet.brain.state in ("sleep", "perch_sleep"):
+                continue
+            last = self._save_cheer_at.get(pet.record.get("id"), 0)
+            if _time.monotonic() - last < 2.0:
+                continue
+            self._save_cheer_at[pet.record.get("id")] = _time.monotonic()
+            pet.brain.set_state("jump", short=True)
+            pet.hearts(2)
+            break  # only the active companion cheers
+
+    def _cowork_work_minute(self):
+        for pet in self.pets:
+            if pet.brain.state not in ("sleep", "perch_sleep"):
+                pet._bond_gain("work")
+                break
+
+    def _cowork_stretch(self):
+        for pet in self.pets:
+            if pet.brain.state not in ("sleep", "perch_sleep"):
+                pet.call_pet()
+                pet.say("Time for a 2-minute stretch? ☕", 3.0)
+                break
+
+    def _toggle_cowork(self, on):
+        self.settings["cowork"] = bool(on)
+        if on:
+            self.cowork.start(self.app)
+        else:
+            self.cowork.stop()
+        self.save_all()
+
+    # ------------------------------------------------------------- soundscape & todos
+    def set_soundscape_volume(self, layer, v):
+        self.soundscape.set_volume(layer, v)
+        vols = dict(self.settings.get("soundscape_volumes") or {})
+        vols[layer] = clamp01(v)
+        self.settings["soundscape_volumes"] = vols
+        self.mark_dirty()
+
+    def _toggle_seasonal(self, on):
+        self.settings["seasonal"] = bool(on)
+        self.save_all()
+
+    def _toggle_soundscape(self, on):
+        self.settings["soundscape_enabled"] = bool(on)
+        self.soundscape.set_master(bool(on))
+        self.save_all()
+
+    def add_todo(self, text):
+        text = (text or "").strip()
+        if not text:
+            return None
+        import time as _time
+        item = {"text": text, "done": False, "t": _time.time()}
+        self.settings.setdefault("todos", []).append(item)
+        self.save_all()
+        return item
+
+    def toggle_todo(self, index, done=None):
+        todos = self.settings.get("todos") or []
+        if not (0 <= index < len(todos)):
+            return None
+        todos[index]["done"] = (not todos[index]["done"]) if done is None else bool(done)
+        if todos[index]["done"]:
+            for pet in self.pets:
+                if pet.brain.state not in ("sleep", "perch_sleep"):
+                    pet.brain.set_state("jump", short=True)
+                    pet.particles.confetti(10)
+                    pet._bond_gain("todo")
+                    pet.say(f"🎉 Done: {todos[index]['text']}", 2.2)
+                    self.spawn_item_for(pet, "food", "Treat biscuit", "🍪")
+                    break
+        self.save_all()
+        return todos[index]
+
+    # ------------------------------------------------------------- furniture
+    def _spawn_furniture(self, spec):
+        if FurnitureWindow is None:
+            return None
+        win = FurnitureWindow(self, spec)
+        win.show()
+        self.furniture.append(win)
+        return win
+
+    def add_furniture(self, kind, x=None, y=None):
+        if FurnitureWindow is None or kind not in FURNITURE_KINDS:
+            return None
+        scr = QApplication.primaryScreen()
+        geo = scr.availableGeometry() if scr else None
+        spec = {"kind": kind,
+                "x": x if x is not None else (geo.center().x() - 80 if geo else 200),
+                "y": y if y is not None else (geo.bottom() - 180 if geo else 300),
+                "color": FURNITURE_KINDS[kind][1], "locked": False, "click_through": False}
+        win = self._spawn_furniture(spec)
+        self.save_furniture()
+        return win
+
+    def save_furniture(self):
+        self.settings["furniture"] = [f.to_spec() for f in self.furniture]
+        self.save_all()
+
+    def remove_furniture(self, win):
+        self.furniture = [f for f in self.furniture if f is not win]
+        win.close(); win.deleteLater()
+        self.save_furniture()
+
+    def furniture_rects(self):
+        return [f.rect_tuple() for f in self.furniture]
+
+    def nearest_furniture(self, kind, center, maxd=900):
+        best, bd = None, 1e18
+        for f in self.furniture:
+            if f.kind != kind:
+                continue
+            d = (f.center() - center).manhattanLength()
+            if d < bd and d <= maxd:
+                best, bd = f, d
+        return best
+
+    # ------------------------------------------------------------- GIF capture
+    def start_gif_capture(self, pet):
+        if self._gif_job is not None:
+            self.toast("🎬 Already capturing…", "One GIF at a time!", icon="🎬")
+            return None
+        self._gif_job = {"pet": pet, "frames": [], "left": 30}
+        self._gif_poll.setInterval(100)
+        self._gif_poll.start()
+        pet.say("🎬 Recording 3s…", 1.2)
+        return True
+
+    def _gif_collect_step(self):
+        job = self._gif_job
+        if job is None:
+            return
+        pet = job["pet"]
+        frames = capture_widget_frames(pet, count=1, interval_s=0)
+        if frames:
+            job["frames"].append(frames[0])
+        job["left"] -= 1
+        if job["left"] <= 0:
+            self._gif_poll.stop()
+            frames_copy = list(job["frames"])
+            name = pet.name
+            self._gif_job = None
+            def _encode():
+                try:
+                    import time as _time
+                    out_dir = os.path.join(os.path.expanduser("~/Pictures"), "VPet")
+                    os.makedirs(out_dir, exist_ok=True)
+                    path = os.path.join(out_dir, f"{name}_{int(_time.time())}.gif")
+                    with open(path, "wb") as fh:
+                        fh.write(encode_gif(frames_copy, delay_cs=10))
+                    self._gif_queue.put((True, path))
+                except Exception as e:
+                    self._gif_queue.put((False, str(e)))
+            threading.Thread(target=_encode, daemon=True).start()
+
+    def _drain_gif_queue(self):
+        if self._gif_job is not None:
+            self._gif_collect_step()
+            return
+        try:
+            while True:
+                ok, payload = self._gif_queue.get_nowait()
+                if ok:
+                    self.toast("🎬 GIF saved!", os.path.basename(payload), icon="🎬", duration=6.0)
+                else:
+                    self.toast("GIF capture failed", str(payload), icon="⚠️")
+        except queue.Empty:
+            pass
+        if self._gif_job is None and self._gif_queue.empty():
+            self._gif_poll.stop()
+            self._gif_poll.setInterval(200)
+
     # ------------------------------------------------------------- save
     def save_all(self):
         try:
@@ -352,6 +592,7 @@ class PetManager:
         menu = QMenu()
         menu.setStyleSheet(menu_qss(bool(self.settings.get("theme_dark", False))))
         menu.addAction("➕ Add a pet…", lambda: self.open_creator(None))
+        menu.addAction("Quick commands  (Ctrl+Shift+Space)", lambda: self.open_palette())
         pets_menu = menu.addMenu("🐾 My pets")
         self._pets_menu = pets_menu
         menu.addSeparator()
@@ -372,6 +613,12 @@ class PetManager:
         act_laser.setCheckable(True); act_laser.setChecked(False)
         act_laser.triggered.connect(self.toggle_laser)
         self._laser_action = act_laser
+        act_cowork = menu.addAction("⌨ Co-Working buddy (typing rhythm)")
+        act_cowork.setCheckable(True); act_cowork.setChecked(bool(self.settings.get("cowork", False)))
+        act_cowork.triggered.connect(self._toggle_cowork)
+        furn_menu = menu.addMenu("🛋 Place furniture")
+        for kind, (label, _c) in FURNITURE_KINDS.items():
+            furn_menu.addAction(label, lambda _=False, k=kind: self.add_furniture(k))
         focus_menu = menu.addMenu("🍅 Focus companion")
         for label, secs in PRESETS.items():
             focus_menu.addAction(f"Start {label}", lambda _=False, s=secs: self.start_focus(s // 60))
@@ -422,6 +669,7 @@ class PetManager:
             act.triggered.connect(lambda on, pet=p: pet.set_click_through(on))
             sub.addAction("🎨 Customize…", lambda pet=p: self.open_creator(pet))
             sub.addAction("📖 Pet Journal", lambda pet=p: self.open_journal(pet))
+            sub.addAction("🎬 Capture 3s GIF", lambda pet=p: self.start_gif_capture(pet))
             sub.addAction("🗑 Remove", lambda pet=p: self.remove_pet(pet))
 
     def _toggle_theme(self, on):
@@ -531,8 +779,17 @@ class PetManager:
             self.focus_pill.hide(); self.focus_pill.deleteLater()
         if self._hub is not None:
             self._hub.close(); self._hub.deleteLater(); self._hub = None
+        if self.palette is not None:
+            self.palette.stop_hotkey(); self.palette.close(); self.palette.deleteLater()
         if ToastNotification is not None:
             ToastNotification.dismiss_all()
+        if hasattr(self, "cowork"):
+            self.cowork.stop()
+        if hasattr(self, "soundscape"):
+            self.soundscape.close()
+        for f in list(getattr(self, "furniture", [])):
+            f.close(); f.deleteLater()
+        self._gif_poll.stop()
         self.audio.close()
         self.save_all()
         for p in list(self.pets):

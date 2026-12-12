@@ -113,8 +113,14 @@ try:
             self.time_label.setFont(QFont("Segoe UI", 20, QFont.Weight.Bold))
             lay.addWidget(self.mode_label); lay.addWidget(self.time_label)
             row = QHBoxLayout()
-            self.pause_btn = QPushButton("⏸ Pause")
-            self.stop_btn = QPushButton("⏹ Stop")
+            self.pause_btn = QPushButton("Pause")
+            self.stop_btn = QPushButton("Stop")
+            try:
+                from .icons import set_button_icon as _sbi
+                _sbi(self.pause_btn, "pause", 15)
+                _sbi(self.stop_btn, "stop", 15)
+            except Exception:
+                pass
             self.pause_btn.clicked.connect(lambda: self.on_pause_toggle() if self.on_pause_toggle else None)
             self.stop_btn.clicked.connect(lambda: self.on_stop() if self.on_stop else None)
             row.addWidget(self.pause_btn); row.addWidget(self.stop_btn)
@@ -127,7 +133,12 @@ try:
         def set_display(self, mode_text, time_text, paused):
             self.mode_label.setText(mode_text)
             self.time_label.setText(time_text)
-            self.pause_btn.setText("▶ Resume" if paused else "⏸ Pause")
+            self.pause_btn.setText("Resume" if paused else "Pause")
+            try:
+                from .icons import set_button_icon as _sbi
+                _sbi(self.pause_btn, "play" if paused else "pause", 15)
+            except Exception:
+                pass
 
         def mousePressEvent(self, e):
             if e.button() == Qt.MouseButton.LeftButton:
