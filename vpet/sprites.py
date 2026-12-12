@@ -19,6 +19,8 @@ from __future__ import annotations
 import json, logging, os
 from pathlib import Path
 
+from PyQt6.QtGui import QPainter
+
 logger = logging.getLogger(__name__)
 
 _FALLBACKS = {
@@ -43,6 +45,9 @@ class SpritePack:
         if self.frame_w <= 0 or self.frame_h <= 0:
             raise PackError(f"{self.id}: frame size must be positive")
         self.fps = float(manifest.get("fps", 8)) or 8.0
+        # pixel_art packs scale with crisp nearest-neighbor; HD cel packs
+        # scale smooth. Declared per-pack in pack.json ("pixel_art": true).
+        self.pixel_art = bool(manifest.get("pixel_art", False))
         anchor = manifest.get("anchor", [0.5, 0.95])
         self.anchor = (float(anchor[0]), float(anchor[1])) if len(anchor) == 2 else (0.5, 0.95)
         self.flip_horizontal = bool(manifest.get("flip_horizontal", False))
@@ -202,10 +207,11 @@ def _cap_image(img, max_side=256):
                       Qt.TransformationMode.FastTransformation)
 
 
-def _write_manifest(pack_dir, pack_id, name, frame_w, frame_h, states):
+def _write_manifest(pack_dir, pack_id, name, frame_w, frame_h, states, pixel_art=False):
     manifest = {"id": pack_id, "name": name, "frame_w": int(frame_w),
                 "frame_h": int(frame_h), "fps": 8, "anchor": [0.5, 0.95],
-                "flip_horizontal": False, "states": states}
+                "flip_horizontal": False, "pixel_art": bool(pixel_art),
+                "states": states}
     (Path(pack_dir) / "pack.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
@@ -331,12 +337,19 @@ def _import_shimeji_folder(folder, dest_root):
     return SpritePack(pack_dir, manifest)
 
 
-def draw_sprite_frame(painter, pack, state, t, facing, w, h, ground_frac=188 / 220):
+def draw_sprite_frame(painter, pack, state, t, facing, w, h, ground_frac=188 / 220, smooth=None):
     """Draw the current frame anchored into a w×h widget.  Returns True
-    if a sprite was drawn (False = caller should use procedural)."""
+    if a sprite was drawn (False = caller should use procedural).
+
+    Scaling mode: pixel-art packs always use crisp nearest-neighbor;
+    HD cel packs use smooth interpolation unless the caller forces
+    ``smooth=False`` (e.g. the user's pixel art style)."""
     pm = pack.frame(state, t, facing)
     if pm is None:
         return False
+    if smooth is None:
+        smooth = not getattr(pack, "pixel_art", False)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, bool(smooth))
     ax, ay = pack.anchor
     dest_h = h * 0.86
     dest_w = dest_h * pack.frame_w / pack.frame_h

@@ -83,7 +83,9 @@ class PreviewWidget(QWidget):
         t = time.monotonic()
         look = (0.4 * math.sin(t * .7), 0.05)
         pack = getattr(self, "_packs", {}).get(cfg.get("sprite_pack") or "")
-        if pack is not None and draw_sprite_frame(p, pack, self.state, t, 1, self.width(), self.height()):
+        if pack is not None and draw_sprite_frame(p, pack, self.state, t, 1, self.width(), self.height(),
+                                                  smooth=(not getattr(pack, "pixel_art", False)
+                                                          and cfg.get("style") != "pixel")):
             p.setPen(QColor("#d8c9a8")); p.drawLine(10, 214, 320, 214)
             p.end(); return
         if cfg.get("style") == "pixel":
@@ -187,7 +189,7 @@ class PetCreatorDialog(QDialog):
         self.sprite_combo = QComboBox()
         self.sprite_combo.addItem("Procedural (built-in)", "")
         for pack in self._sprite_packs.values():
-            self.sprite_combo.addItem(f"🎨 {pack.name}", pack.id)
+            self.sprite_combo.addItem(f"{pack.name}", pack.id)
         look.addRow("Custom Sprite Pack", self.sprite_combo)
         import_btn = QPushButton("Import GIF / APNG / PNG / Shimeji folder…")
         import_btn.setObjectName("pillBtn")
@@ -399,10 +401,28 @@ class PetCreatorDialog(QDialog):
         from . import storage as _storage
         from pathlib import Path as _P
         dest = _P(_storage.data_path()).parent / "packs"
-        packs = import_media(paths, dest)
+        media_paths, sheet_paths = [], []
+        for raw in paths:
+            p = _P(raw)
+            # still-image sheets go through the cel importer (background
+            # keying + island slicing); GIFs/folders keep the media importer
+            if p.is_file() and p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp"):
+                sheet_paths.append(raw)
+            else:
+                media_paths.append(raw)
+        packs = []
+        if media_paths:
+            packs += import_media(media_paths, dest)
+        if sheet_paths:
+            from .cel_importer import build_pack as _build_cel_pack
+            for sp in sheet_paths:
+                try:
+                    packs.append(_build_cel_pack(sp, dest, mode="islands"))
+                except Exception:
+                    packs += import_media([sp], dest)
         for pack in packs:
             self._sprite_packs[pack.id] = pack
-            self.sprite_combo.addItem(f"🎨 {pack.name}", pack.id)
+            self.sprite_combo.addItem(f"{pack.name}", pack.id)
         if packs:
             self.sprite_combo.setCurrentIndex(self.sprite_combo.findData(packs[-1].id))
             self._refresh_preview()

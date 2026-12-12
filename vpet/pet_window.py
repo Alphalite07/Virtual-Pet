@@ -15,7 +15,7 @@ from .data import BREED_BY_ID, FAMILIES, FOOD_ICONS, TOY_ICONS, signature_action
 from .behavior import PetBrain
 from .bubbles import SpeechBubbleWindow
 from .ledges import is_occluded, nearest_ledge, rapid_move, usable_ledges
-from .motion import Spring1D, clamp_dt, tilt_from_velocity
+from .motion import Spring1D, clamp_dt, jump_pose, tilt_from_velocity
 from .particles import ParticleSystem
 from .pet_hud import PetHUD
 from .progression import TRICKS, BondProgress
@@ -1287,9 +1287,38 @@ class PetWindow(QWidget):
         if cfg.get("sprite_pack") and self.manager is not None and hasattr(self.manager, "get_sprite_pack"):
             pack = self.manager.get_sprite_pack(cfg["sprite_pack"])
             if pack is not None:
-                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,
-                                cfg.get("style") != "pixel")
-                drawn_sprite = draw_sprite_frame(p, pack, st, t, self.facing, w, h)
+                # Tasteful motion polish on real frames (never distorting
+                # the artwork): grounded contact shadow that shrinks when
+                # airborne, <=12% squash-and-stretch, slight drag lean.
+                _air = float(cfg.get("_airborne", 0.0) or 0.0)
+                _gy = h * (188 / 220)
+                _sh_rx = w * 0.30 * (1.0 - 0.42 * min(_air, 1.5) / 1.5)
+                _sh_a = int(74 * (1.0 - 0.55 * min(_air, 1.0)))
+                if _sh_a > 4 and not self._perched:
+                    p.save()
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QBrush(QColor(62, 42, 22, _sh_a)))
+                    p.drawEllipse(QRectF(w / 2 - _sh_rx, _gy - h * 0.012,
+                                         _sh_rx * 2, h * 0.045))
+                    p.restore()
+                _sy = 1.0
+                if st == "jump" and "_state_t" in cfg:
+                    _sy = max(0.90, min(1.10, jump_pose(cfg["_state_t"])[1]))
+                elif st == "petted":
+                    _sy = 1.0 - 0.08 * (0.5 + 0.5 * math.sin(t * 9))
+                _tilt = float(cfg.get("_drag_tilt", 0.0) or 0.0)
+                p.save()
+                p.translate(w / 2, _gy)
+                if _tilt:
+                    p.rotate(_tilt)
+                if _sy != 1.0:
+                    p.scale(1.0 / math.sqrt(_sy), _sy)
+                p.translate(-w / 2, -_gy)
+                drawn_sprite = draw_sprite_frame(
+                    p, pack, st, t, self.facing, w, h,
+                    smooth=(not getattr(pack, "pixel_art", False)
+                            and cfg.get("style") != "pixel"))
+                p.restore()
         if drawn_sprite:
             pass
         elif cfg.get("style") == "pixel":

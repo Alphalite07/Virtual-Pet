@@ -173,9 +173,9 @@ def breed_matches(breed, query):
 # ================================================================ Hub window
 try:
     from PyQt6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QTimer
-    from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap
+    from PyQt6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPixmap
     from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog,
-                                 QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout,
+                                 QFileDialog, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout,
                                  QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                  QProgressBar, QPushButton, QScrollArea, QSlider,
                                  QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
@@ -295,6 +295,298 @@ try:
             if self._portrait_label is not None and self._pm_idle is not None:
                 self._portrait_label.setPixmap(self._pm_idle)
             super().leaveEvent(e)
+
+    class _CelPreview(QWidget):
+        """Animated 12 fps pack preview on checkerboard/light/dark."""
+
+        def __init__(self):
+            super().__init__()
+            self.setFixedSize(430, 300)
+            self._states = {}
+            self._order = []
+            self._idx = 0
+            self.pixel_art = False
+            self.backdrop = "checker"
+            self._timer = QTimer(self)
+            self._timer.timeout.connect(self._advance)
+            self._timer.setInterval(83)
+
+        def set_frames(self, states_by_state, pixel_art=False):
+            self._states = {s: fs for s, fs in states_by_state.items() if fs}
+            self._order = list(self._states.keys())
+            self._idx = 0
+            self.pixel_art = pixel_art
+            if self._order:
+                self._timer.start()
+            else:
+                self._timer.stop()
+            self.update()
+
+        def _advance(self):
+            self._idx += 1
+            self.update()
+
+        def _current(self):
+            if not self._order:
+                return None
+            st = self._order[(self._idx // 3) % len(self._order)]
+            frames = self._states[st]
+            return frames[(self._idx) % len(frames)]
+
+        def set_backdrop(self, mode):
+            self.backdrop = mode
+            self.update()
+
+        def paintEvent(self, _):
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            r = self.rect()
+            if self.backdrop == "dark":
+                p.fillRect(r, QColor("#23262B"))
+            elif self.backdrop == "light":
+                p.fillRect(r, QColor("#FFFFFF"))
+            else:
+                p.fillRect(r, QColor("#FFFFFF"))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(QColor("#C9CED6")))
+                cell = 14
+                for yy in range(0, r.height(), cell):
+                    for xx in range(0, r.width(), cell):
+                        if ((xx // cell) + (yy // cell)) % 2 == 0:
+                            p.fillRect(xx, yy, cell, cell, QBrush(QColor("#C9CED6")))
+            img = self._current()
+            if img is not None:
+                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,
+                                not self.pixel_art)
+                pm = QPixmap.fromImage(img)
+                scaled = pm.scaled(r.width() - 16, r.height() - 16,
+                                   Qt.AspectRatioMode.KeepAspectRatio,
+                                   Qt.TransformationMode.SmoothTransformation
+                                   if not self.pixel_art else
+                                   Qt.TransformationMode.FastTransformation)
+                p.drawPixmap((r.width() - scaled.width()) // 2,
+                             (r.height() - scaled.height()) // 2, scaled)
+            p.end()
+
+    class _CelImportDialog(QDialog):
+        """Import Sprite Sheet / Cel Art wizard: drop a sheet/GIF/folder,
+        tune keying + slicing, preview live at 12 fps, save & spawn."""
+
+        def __init__(self, manager, parent=None):
+            super().__init__(parent)
+            self.manager = manager
+            self.setAcceptDrops(True)
+            self.setWindowTitle("Import Sprite Sheet / Cel Art")
+            self.setMinimumSize(760, 560)
+            self._source = None
+            self._debounce = QTimer(self)
+            self._debounce.setSingleShot(True)
+            self._debounce.setInterval(160)
+            self._debounce.timeout.connect(self._refresh_preview)
+            lay = QVBoxLayout(self)
+            lay.setContentsMargins(16, 16, 16, 16); lay.setSpacing(10)
+            lay.addWidget(QLabel("Import Sprite Sheet / Cel Art", objectName="h1"))
+            lay.addWidget(QLabel("Drop a sprite sheet PNG/JPG/WebP, animated GIF, or a folder "
+                                 "of PNG frames anywhere on this window — solid white, cream "
+                                 "or green backgrounds are keyed out automatically.",
+                                 objectName="hint"))
+            row = QHBoxLayout()
+            browse = QPushButton("Choose file or folder…"); browse.setObjectName("primaryBtn")
+            try:
+                set_button_icon(browse, "import", 16, "#FFFFFF")
+            except Exception:
+                pass
+            browse.clicked.connect(self._browse)
+            row.addWidget(browse)
+            self.src_label = QLabel("No sheet chosen yet", objectName="hint")
+            row.addWidget(self.src_label, 1)
+            lay.addLayout(row)
+
+            form = QGridLayout(); form.setSpacing(8)
+            form.addWidget(QLabel("Slicing"), 0, 0)
+            self.mode_combo = QComboBox()
+            self.mode_combo.addItem("Auto-detect poses (islands)", "islands")
+            self.mode_combo.addItem("Fixed grid (rows × cols)", "grid")
+            self.mode_combo.currentIndexChanged.connect(lambda *_: self._schedule())
+            form.addWidget(self.mode_combo, 0, 1)
+            self.rows_spin = QSpinBox(); self.rows_spin.setRange(1, 16); self.rows_spin.setValue(4)
+            self.cols_spin = QSpinBox(); self.cols_spin.setRange(1, 16); self.cols_spin.setValue(4)
+            for sp in (self.rows_spin, self.cols_spin):
+                sp.valueChanged.connect(lambda *_: self._schedule())
+            grid_row = QHBoxLayout()
+            grid_row.addWidget(QLabel("Rows")); grid_row.addWidget(self.rows_spin)
+            grid_row.addWidget(QLabel("Cols")); grid_row.addWidget(self.cols_spin)
+            grid_row.addStretch(1)
+            gw = QWidget(); gw.setLayout(grid_row)
+            form.addWidget(gw, 0, 2)
+            form.addWidget(QLabel("Background"), 1, 0)
+            self.bg_combo = QComboBox()
+            for label, val in [("Auto (detect)", "auto"), ("Corner flood-fill", "flood"),
+                               ("Chroma green", "chroma_green"),
+                               ("Chroma magenta", "chroma_magenta"),
+                               ("Keep existing transparency", "keep")]:
+                self.bg_combo.addItem(label, val)
+            self.bg_combo.currentIndexChanged.connect(lambda *_: self._schedule())
+            form.addWidget(self.bg_combo, 1, 1)
+            self.tol_slider = QSlider(Qt.Orientation.Horizontal)
+            self.tol_slider.setRange(0, 90); self.tol_slider.setValue(28)
+            self.tol_slider.valueChanged.connect(self._tol_changed)
+            tol_row = QHBoxLayout()
+            tol_row.addWidget(self.tol_slider, 1)
+            self.tol_label = QLabel("28")
+            tol_row.addWidget(self.tol_label)
+            tw = QWidget(); tw.setLayout(tol_row)
+            form.addWidget(tw, 1, 2)
+            form.addWidget(QLabel("Row states"), 2, 0)
+            self.row_state_combos = []
+            mapper = QHBoxLayout()
+            from .cel_importer import ROW_STATE_DEFAULTS as _RSD
+            for i in range(4):
+                cb = QComboBox()
+                for sname in _RSD:
+                    cb.addItem(sname, sname)
+                cb.setCurrentIndex(i if i < len(_RSD) else 0)
+                cb.currentIndexChanged.connect(lambda *_: self._schedule())
+                self.row_state_combos.append(cb)
+                mapper.addWidget(QLabel(f"Row {i + 1}"))
+                mapper.addWidget(cb)
+            mw = QWidget(); mw.setLayout(mapper)
+            form.addWidget(mw, 2, 1, 1, 2)
+            form.addWidget(QLabel("Scaling"), 3, 0)
+            self.pixel_check = QCheckBox("Crisp pixel scaling (pixel-art pack)")
+            self.pixel_check.toggled.connect(lambda *_: self._schedule())
+            form.addWidget(self.pixel_check, 3, 1)
+            form.addWidget(QLabel("Pack name"), 4, 0)
+            self.name_edit = QLineEdit()
+            form.addWidget(self.name_edit, 4, 1, 1, 2)
+            lay.addLayout(form)
+
+            prev_row = QHBoxLayout()
+            self.preview = _CelPreview()
+            prev_row.addWidget(self.preview)
+            bd_col = QVBoxLayout()
+            bd_col.addWidget(QLabel("Backdrop", objectName="hint"))
+            self._bd_group = QButtonGroup(self); self._bd_group.setExclusive(True)
+            for label, mode in (("Checkerboard", "checker"), ("Light", "light"), ("Dark", "dark")):
+                b = QPushButton(label); b.setObjectName("pillBtn"); b.setCheckable(True)
+                if mode == "checker":
+                    b.setChecked(True)
+                b.clicked.connect(lambda _=False, m=mode: self.preview.set_backdrop(m))
+                self._bd_group.addButton(b)
+                bd_col.addWidget(b)
+            bd_col.addStretch(1)
+            prev_row.addLayout(bd_col)
+            lay.addLayout(prev_row)
+            self.state_label = QLabel("", objectName="hint")
+            lay.addWidget(self.state_label)
+            self.error_label = QLabel("", objectName="hint")
+            self.error_label.setWordWrap(True)
+            lay.addWidget(self.error_label)
+            btn_row = QHBoxLayout()
+            cancel = QPushButton("Cancel"); cancel.clicked.connect(self.reject)
+            self.save_btn = QPushButton("Save pack & spawn pet"); self.save_btn.setObjectName("primaryBtn")
+            try:
+                set_button_icon(self.save_btn, "plus", 16, "#FFFFFF")
+            except Exception:
+                pass
+            self.save_btn.clicked.connect(self._save_and_spawn)
+            self.save_btn.setEnabled(False)
+            btn_row.addStretch(1)
+            btn_row.addWidget(cancel); btn_row.addWidget(self.save_btn)
+            lay.addLayout(btn_row)
+
+        # -- helpers ------------------------------------------------------
+        def _tol_changed(self, v):
+            self.tol_label.setText(str(v))
+            self._schedule()
+
+        def _schedule(self):
+            if self._source:
+                self._debounce.start()
+
+        def _kwargs(self):
+            from .cel_importer import ROW_STATE_DEFAULTS as _RSD
+            return dict(mode=self.mode_combo.currentData() or "islands",
+                        rows=self.rows_spin.value(), cols=self.cols_spin.value(),
+                        row_states=[cb.currentData() for cb in self.row_state_combos]
+                        or list(_RSD),
+                        tolerance=self.tol_slider.value(),
+                        bg_mode=self.bg_combo.currentData() or "auto")
+
+        def _browse(self):
+            path, _sel = QFileDialog.getOpenFileName(
+                self, "Choose a sprite sheet", "",
+                "Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)")
+            if not path:
+                folder = QFileDialog.getExistingDirectory(self, "Or choose a folder of frames")
+                path = folder or ""
+            if path:
+                self._set_source(path)
+
+        def _set_source(self, path):
+            from pathlib import Path as _P
+            self._source = path
+            self.src_label.setText(_P(path).name)
+            if not self.name_edit.text().strip():
+                self.name_edit.setText(_P(path).stem.replace("_", " ").title())
+            self.error_label.setText("")
+            self._schedule()
+
+        def dragEnterEvent(self, e):
+            if e.mimeData().hasUrls():
+                e.acceptProposedAction()
+            else:
+                e.ignore()
+
+        def dropEvent(self, e):
+            paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+            if paths:
+                self._set_source(paths[0])
+                e.acceptProposedAction()
+            else:
+                e.ignore()
+
+        def _refresh_preview(self):
+            if not self._source:
+                return
+            from .cel_importer import preview_state_frames
+            try:
+                frames = preview_state_frames(self._source, **self._kwargs())
+            except Exception as exc:
+                self.preview.set_frames({})
+                self.error_label.setText(f"Could not read that sheet: {exc}")
+                self.save_btn.setEnabled(False)
+                return
+            self.error_label.setText("")
+            self.preview.set_frames(frames, pixel_art=self.pixel_check.isChecked())
+            total = sum(len(v) for v in frames.values())
+            self.state_label.setText(
+                "Found: " + ", ".join(f"{s} × {len(fs)}" for s, fs in frames.items())
+                + f"  ({total} frames)")
+            self.save_btn.setEnabled(True)
+
+        def _save_and_spawn(self):
+            if not self._source:
+                return
+            from .cel_importer import build_pack
+            from . import storage as _storage
+            try:
+                pack = build_pack(self._source, self.manager.user_pack_dir(),
+                                  name=self.name_edit.text().strip() or None,
+                                  pixel_art=self.pixel_check.isChecked(),
+                                  **self._kwargs())
+            except Exception as exc:
+                self.error_label.setText(f"Save failed: {exc}")
+                return
+            self.manager.register_pack(pack)
+            rec = _storage.new_pet_record("corgi", pack.name, "playful",
+                                          cfg={"sprite_pack": pack.id})
+            win = self.manager.spawn_pet(rec)
+            if win is not None and hasattr(win, "say"):
+                win.say(f"Hi! I'm {win.name}! ♥", 2.5)
+            if hasattr(self.manager, "toast"):
+                self.manager.toast(f"{pack.name} is alive!", "Your imported cel pack is on the desktop.")
+            self.accept()
 
     class CompanionHub(QDialog):
         def dragEnterEvent(self, e):
@@ -982,18 +1274,31 @@ try:
             f = _GalleryCard(); f.setObjectName("card"); f.setFixedWidth(216)
             f.setProperty("breed_id", pack.id)
             vl = QVBoxLayout(f); vl.setContentsMargins(12, 12, 12, 12); vl.setSpacing(6)
+            _tm = (Qt.TransformationMode.FastTransformation if getattr(pack, "pixel_art", False)
+                   else Qt.TransformationMode.SmoothTransformation)
             pm = pack.frame("idle", 0, 1)
             lbl = QLabel()
             if pm is not None:
-                lbl.setPixmap(pm.scaled(120, 120, Qt.AspectRatioMode.KeepAspectRatio,
-                                        Qt.TransformationMode.SmoothTransformation))
-            f._portrait_label = lbl; f._pm_idle = lbl.pixmap(); f._pm_hover = lbl.pixmap()
+                lbl.setPixmap(pm.scaled(120, 120, Qt.AspectRatioMode.KeepAspectRatio, _tm))
+            f._portrait_label = lbl; f._pm_idle = lbl.pixmap()
+            try:
+                _wm = pack.frame("walk", 0.2, 1)
+            except Exception:
+                _wm = None
+            f._pm_hover = (_wm.scaled(120, 120, Qt.AspectRatioMode.KeepAspectRatio, _tm)
+                           if _wm is not None else lbl.pixmap())
             vl.addWidget(lbl)
             vl.addWidget(QLabel(f"<b>{pack.name}</b>"))
-            vl.addWidget(QLabel("Sprite Pack", objectName="badge"))
+            vl.addWidget(QLabel("Pixel art" if getattr(pack, "pixel_art", False) else "HD cel",
+                                objectName="badge"))
+            _meta = f"{pack.frame_w}×{pack.frame_h} · {len(pack.states)} states · {pack.fps:g} fps"
+            vl.addWidget(QLabel(_meta, objectName="hint"))
             use = QPushButton("Use on active pet"); use.setObjectName("primaryBtn")
             use.clicked.connect(lambda _=False, pid=pack.id: self._apply_sprite_pack(pid))
             vl.addWidget(use)
+            spawn = QPushButton("Spawn pet"); spawn.setObjectName("pillBtn")
+            spawn.clicked.connect(lambda _=False, pid=pack.id: self._spawn_with_pack(pid))
+            vl.addWidget(spawn)
             return f
 
         def _apply_sprite_pack(self, pack_id):
@@ -1004,7 +1309,7 @@ try:
             pet.cfg["sprite_pack"] = pack_id
             pet.update()
             if hasattr(self.manager, "toast"):
-                self.manager.toast("Sprite pack applied", f"{pet.name} is rocking {pack_id}! 🎨")
+                self.manager.toast("Sprite pack applied", f"{pet.name} is rocking {pack_id}!")
 
         def _watch_card(self, card):
             return card  # hover swap is native to _GalleryCard (no filters)
@@ -1283,31 +1588,37 @@ try:
         def _build_settings(self):
             page = QWidget(); lay = QVBoxLayout(page); lay.setContentsMargins(18, 18, 18, 18); lay.setSpacing(12)
             lay.addWidget(QLabel("Packs & Settings", objectName="h1"))
-            lay.addWidget(QLabel("Sprite packs", objectName="h2"))
-            packs_row = QHBoxLayout()
+            self._settings_page = page
+            scroll = QScrollArea(); scroll.setWidgetResizable(True)
+            host = QWidget(); hlay = QVBoxLayout(host); hlay.setSpacing(12)
+            hlay.addWidget(QLabel("Sprite packs", objectName="h2"))
+            hero_row = QHBoxLayout()
+            import_btn = QPushButton("Import sprite sheet / cel art")
+            import_btn.setObjectName("primaryBtn")
+            try:
+                set_button_icon(import_btn, "import", 16, "#FFFFFF")
+            except Exception:
+                pass
+            import_btn.clicked.connect(self._open_cel_wizard)
+            hero_row.addWidget(import_btn)
+            hero_row.addWidget(QLabel("Real artwork in seconds: drop a sheet, GIF or PNG "
+                                      "folder — background auto-keyed, poses aligned.",
+                                      objectName="hint"))
+            hero_row.addStretch(1)
+            hlay.addLayout(hero_row)
             packs = getattr(self.manager, "sprite_packs", {}) or {}
+            packs_grid = QGridLayout(); packs_grid.setSpacing(12)
+            packs_grid.setColumnStretch(3, 1)
             if packs:
-                for pack in packs.values():
-                    f = QFrame(); f.setObjectName("card")
-                    vl = QVBoxLayout(f)
-                    pm = pack.frame("idle", 0, 1)
-                    lbl = QLabel()
-                    if pm is not None:
-                        lbl.setPixmap(pm.scaled(96, 96, Qt.AspectRatioMode.KeepAspectRatio,
-                                                Qt.TransformationMode.SmoothTransformation))
-                    vl.addWidget(lbl)
-                    vl.addWidget(QLabel(f"<b>{pack.name}</b>"))
-                    vl.addWidget(QLabel(pack.id, objectName="hint"))
-                    use = QPushButton("Use on active pet"); use.setObjectName("pillBtn")
-                    use.clicked.connect(lambda _=False, pid=pack.id: self._apply_pack(pid))
-                    vl.addWidget(use)
-                    packs_row.addWidget(f)
+                for ci, pack in enumerate(packs.values()):
+                    packs_grid.addWidget(self._pack_hero_card(pack), ci // 3, ci % 3)
             else:
-                packs_row.addWidget(QLabel("No sprite packs found — drop one into asset/packs/"))
-            packs_row.addStretch(1)
-            lay.addLayout(packs_row)
+                packs_grid.addWidget(
+                    QLabel("No sprite packs yet — import your first sheet above, "
+                           "or drop packs into asset/packs/"), 0, 0)
+            hlay.addLayout(packs_grid)
 
-            card, cl = self._card(lay)
+            card, cl = self._card(hlay)
             cl.addWidget(QLabel("Settings", objectName="h2"))
             s = self.manager.settings
             vol_row = QHBoxLayout()
@@ -1350,6 +1661,9 @@ try:
             cl.addWidget(self.ai_model_edit)
             cl.addWidget(QLabel("Commands like “feed Mochi” always run locally; the endpoint is only asked for free-form chat.", objectName="hint"))
             cl.addStretch(1)
+            hlay.addStretch(1)
+            scroll.setWidget(host)
+            lay.addWidget(scroll, 1)
             return page
 
         def _save_ai(self):
@@ -1359,13 +1673,109 @@ try:
             s["ai_model"] = self.ai_model_edit.text().strip()
             self.manager.save_all()
 
+        def _is_user_pack(self, pack):
+            try:
+                from pathlib import Path as _P
+                root = _P(self.manager.user_pack_dir()).resolve()
+                return root in _P(pack.dir).resolve().parents
+            except Exception:
+                return False
+
+        def _pack_hero_card(self, pack):
+            f = _GalleryCard(); f.setObjectName("card"); f.setFixedWidth(238)
+            f.setProperty("breed_id", pack.id)
+            vl = QVBoxLayout(f); vl.setContentsMargins(12, 12, 12, 12); vl.setSpacing(6)
+            _tm = (Qt.TransformationMode.FastTransformation if getattr(pack, "pixel_art", False)
+                   else Qt.TransformationMode.SmoothTransformation)
+            pm = pack.frame("idle", 0, 1)
+            lbl = QLabel(); lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setFixedHeight(132)
+            if pm is not None:
+                lbl.setPixmap(pm.scaled(190, 132, Qt.AspectRatioMode.KeepAspectRatio, _tm))
+            f._portrait_label = lbl; f._pm_idle = lbl.pixmap()
+            try:
+                _wm = pack.frame("walk", 0.2, 1)
+            except Exception:
+                _wm = None
+            f._pm_hover = (_wm.scaled(190, 132, Qt.AspectRatioMode.KeepAspectRatio, _tm)
+                           if _wm is not None else lbl.pixmap())
+            vl.addWidget(lbl)
+            vl.addWidget(QLabel(f"<b>{pack.name}</b>"))
+            vl.addWidget(QLabel("Pixel art" if getattr(pack, "pixel_art", False) else "HD cel",
+                                objectName="badge"))
+            vl.addWidget(QLabel(f"{pack.frame_w}×{pack.frame_h} · {len(pack.states)} states · {pack.fps:g} fps",
+                                objectName="hint"))
+            use = QPushButton("Use on active pet"); use.setObjectName("primaryBtn")
+            try:
+                set_button_icon(use, "paw", 15, "#FFFFFF")
+            except Exception:
+                pass
+            use.clicked.connect(lambda _=False, pid=pack.id: self._apply_pack(pid))
+            vl.addWidget(use)
+            brow = QHBoxLayout()
+            spawn = QPushButton("Spawn pet"); spawn.setObjectName("pillBtn")
+            spawn.clicked.connect(lambda _=False, pid=pack.id: self._spawn_with_pack(pid))
+            brow.addWidget(spawn)
+            if self._is_user_pack(pack):
+                rm = QPushButton("Remove"); rm.setObjectName("pillBtn")
+                try:
+                    set_button_icon(rm, "trash", 14, "#6DA34D")
+                except Exception:
+                    pass
+                rm.clicked.connect(lambda _=False, pid=pack.id: self._remove_pack_and_refresh(pid))
+                brow.addWidget(rm)
+            vl.addLayout(brow)
+            return f
+
+        def _spawn_with_pack(self, pack_id):
+            from . import storage as _storage
+            pack = self.manager.get_sprite_pack(pack_id) if hasattr(self.manager, "get_sprite_pack") else None
+            if pack is None:
+                return
+            name = pack.name
+            existing = {p.name for p in self._pets()}
+            base, n = name, 2
+            while name in existing:
+                name = f"{base} {n}"; n += 1
+            rec = _storage.new_pet_record("corgi", name, "playful",
+                                          cfg={"sprite_pack": pack.id})
+            win = self.manager.spawn_pet(rec)
+            if win is not None and hasattr(win, "say"):
+                win.say(f"Hi! I'm {win.name}!", 2.5)
+            self.refresh_pets()
+
+        def _remove_pack_and_refresh(self, pack_id):
+            if self.manager.remove_pack(pack_id):
+                if hasattr(self.manager, "toast"):
+                    self.manager.toast("Pack removed", pack_id)
+                self._refresh_settings_page()
+
+        def _refresh_settings_page(self):
+            old = getattr(self, "_settings_page", None)
+            if old is None:
+                return
+            idx = self.stack.indexOf(old)
+            if idx < 0:
+                return
+            new = self._build_settings()
+            self.stack.insertWidget(idx, new)
+            self.stack.removeWidget(old)
+            old.hide(); old.setParent(None); old.deleteLater()
+            self._settings_page = new
+
+        def _open_cel_wizard(self):
+            dlg = _CelImportDialog(self.manager, self)
+            dlg.exec()
+            self._refresh_settings_page()
+            self.refresh_pets()
+
         def _apply_pack(self, pack_id):
             pet = self._active_pet or self._combo_pet()
             if pet is None:
                 return
             pet.cfg["sprite_pack"] = pack_id
             pet.update()
-            self._append_chat("🐾 VPet", f"{pet.name} is now rocking the {pack_id} sprite pack! 🎨") \
+            self._append_chat("VPet", f"{pet.name} is now rocking the {pack_id} sprite pack!") \
                 if hasattr(self, "chat_list") else None
 except Exception as _hub_exc:  # pragma: no cover
     import logging as _lg

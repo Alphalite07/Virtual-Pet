@@ -50,9 +50,6 @@ class PetManager:
         self.settings.setdefault("soundscape_enabled", False)
         self.settings.setdefault("soundscape_volumes", {})
         self.settings.setdefault("furniture", [])
-        self.settings.setdefault("cel_timing", True)
-        from . import classic_anim as _ca
-        _ca.CLASSIC_CEL_DEFAULT = bool(self.settings.get("cel_timing", True))
         self._hub = None
         self._save_cheer_at = {}
         # co-working pulse service (opt-in, privacy-safe by design)
@@ -296,6 +293,30 @@ class PetManager:
     # ------------------------------------------------------------- sprites & journal
     def get_sprite_pack(self, pack_id):
         return self.sprite_packs.get(pack_id) if pack_id else None
+
+    def user_pack_dir(self):
+        return Path(storage.data_path()).parent / "packs"
+
+    def register_pack(self, pack):
+        self.sprite_packs[pack.id] = pack
+        return pack
+
+    def remove_pack(self, pack_id):
+        """Delete an imported (per-user) pack; bundled packs are kept."""
+        pack = self.sprite_packs.get(pack_id)
+        if pack is None:
+            return False
+        root = self.user_pack_dir().resolve()
+        try:
+            target = Path(pack.dir).resolve()
+        except Exception:
+            return False
+        if root not in target.parents:
+            return False  # bundled pack — never delete shipped art
+        import shutil
+        shutil.rmtree(target, ignore_errors=True)
+        del self.sprite_packs[pack_id]
+        return True
 
     def import_media(self, paths):
         """Drag-and-drop import (GIF/APNG/WebP/sheets/Shimeji folders)
@@ -665,9 +686,6 @@ class PetManager:
         act_start = menu.addAction("🚀 Launch at startup")
         act_start.setCheckable(True); act_start.setChecked(bool(self.settings.get("startup", False)))
         act_start.triggered.connect(self._toggle_startup)
-        act_cel = menu.addAction("🎞️ Classic cel timing (on twos)")
-        act_cel.setCheckable(True); act_cel.setChecked(bool(self.settings.get("cel_timing", True)))
-        act_cel.triggered.connect(self._toggle_cel_timing)
         act_theme = menu.addAction("🌙 Dark cozy theme")
         act_theme.setCheckable(True); act_theme.setChecked(bool(self.settings.get("theme_dark", False)))
         act_theme.triggered.connect(self._toggle_theme)
@@ -702,13 +720,6 @@ class PetManager:
         apply_theme(self.app, bool(on))
         if self._tray is not None and self._tray.contextMenu() is not None:
             self._tray.contextMenu().setStyleSheet(menu_qss(bool(on)))
-        self.save_all()
-
-    def _toggle_cel_timing(self, on):
-        """Classic Hand-Drawn Cel (on twos, 12fps holds) vs Smooth 60fps."""
-        self.settings["cel_timing"] = bool(on)
-        from . import classic_anim as _ca
-        _ca.CLASSIC_CEL_DEFAULT = bool(on)
         self.save_all()
 
     def _toggle_sound(self, on):
@@ -857,8 +868,12 @@ def main(argv=None):
         for rec in records:
             mgr.spawn_pet(rec)
     else:
-        # friendly first-run default so the app visibly works immediately
-        rec = storage.new_pet_record("corgi", "Mochi", "playful", cfg={})
+        # friendly first-run default: a real bundled sprite pack is the
+        # hero experience (procedural art is the fallback only)
+        _first_cfg = {}
+        if getattr(mgr, "sprite_packs", {}).get("chibi_corgi") is not None:
+            _first_cfg["sprite_pack"] = "chibi_corgi"
+        rec = storage.new_pet_record("corgi", "Mochi", "playful", cfg=_first_cfg)
         win = mgr.spawn_pet(rec)
         if win: win.say("Hi! I'm Mochi! ♥ Right-click me!", 4)
     mgr.setup_tray()
