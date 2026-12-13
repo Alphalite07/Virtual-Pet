@@ -369,6 +369,7 @@
   </div>
 </footer>
 
+<script src="./web_pets/pets.js"></script>
 <script>
 (() => {
   "use strict";
@@ -400,13 +401,18 @@
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
   /* ------------------------------------------------------------- assets */
+  function assetUrl(path) {
+    if (/^(?:\.\/|\/|[a-z][a-z0-9+.-]*:)/i.test(path)) return path;
+    return "./" + path;
+  }
+
   function ensureSheet(p) {
     if (loaded.has(p.id)) return Promise.resolve(loaded.get(p.id));
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => { loaded.set(p.id, img); resolve(img); };
       img.onerror = () => reject(new Error("image " + p.src));
-      img.src = p.src;
+      img.src = assetUrl(p.src);
     });
   }
 
@@ -1017,15 +1023,19 @@
   /* ----------------------------------------------------------------- boot */
   async function boot() {
     resize();
-    try {
-      const res = await fetch("web_pets/pets.json", { cache: "no-cache" });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      manifest = await res.json();
-    } catch (e) {
-      metaEl.textContent = "Serve this folder over HTTP to load the pets";
-      pickerEl.innerHTML = '<p class="muted" style="font-size:13px;padding:8px 2px">The sandbox needs a local web server (for example <code>python -m http.server</code> in docs/).</p>';
-      requestAnimationFrame(frame);
-      return;
+    if (Array.isArray(window.VPET_MANIFEST) && window.VPET_MANIFEST.length) {
+      manifest = window.VPET_MANIFEST;
+    } else {
+      try {
+        const res = await fetch("./web_pets/pets.json", { cache: "no-cache" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        manifest = await res.json();
+      } catch (e) {
+        metaEl.textContent = "Could not load the pet manifest";
+        pickerEl.innerHTML = '<p class="muted" style="font-size:13px;padding:8px 2px">The manifest did not load. Serve this folder over HTTP (for example <code>python -m http.server</code> in docs/) and reload.</p>';
+        requestAnimationFrame(frame);
+        return;
+      }
     }
     buildPicker();
     const first = manifest.find((m) => m.id === "corgi") || manifest[0];

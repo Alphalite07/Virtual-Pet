@@ -101,6 +101,10 @@ a cel import, run:
 python scripts/export_web.py
 ```
 
+You can also open `docs/index.html` straight from the file manager, with no
+local server. The manifest loads from `docs/web_pets/pets.js`, so `file://`
+works.
+
 To serve the page locally:
 
 ```bash
@@ -108,7 +112,8 @@ cd docs && python -m http.server 8000
 ```
 
 For GitHub Pages, set **Settings → Pages → Deploy from a branch → `main` →
-`/docs`**. No workflow file is needed.
+`/docs`**. No workflow file is needed. The empty `docs/.nojekyll` file stops
+Jekyll from filtering `web_pets/`.
 
 ## Run from source
 

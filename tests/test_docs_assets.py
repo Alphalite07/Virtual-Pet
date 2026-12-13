@@ -44,9 +44,26 @@ def test_index_manifest_and_every_sheet_exist():
             path = os.path.join(DOCS, p[key])
             assert os.path.exists(path), f"{p['id']} missing {p[key]}"
             assert os.path.getsize(path) > 500, f"{p['id']} {key} too small"
+            # document-relative, so the page works from file:// and Pages
+            assert p[key].startswith("./web_pets/")
         assert p["states"]["idle"]["frames"] == 4
         assert p["states"]["walk"]["frames"] == 4
         assert p["states"]["sleep"]["row"] == 2
+
+
+def test_manifest_js_mirror_matches_json():
+    js_path = os.path.join(DOCS, "web_pets", "pets.js")
+    assert os.path.exists(js_path)
+    js = open(js_path, encoding="utf-8").read()
+    assert "window.VPET_MANIFEST" in js
+    data = js.split("=", 1)[1].strip().rstrip(";")
+    pets = json.load(open(os.path.join(DOCS, "web_pets", "pets.json"),
+                          encoding="utf-8"))
+    assert json.loads(data) == pets
+    html = open(os.path.join(DOCS, "index.html"), encoding="utf-8").read()
+    # the script mirror must load before the sandbox script
+    assert html.index('src="./web_pets/pets.js"') < html.index("window.VPET_MANIFEST")
+    assert os.path.exists(os.path.join(DOCS, ".nojekyll"))
 
 
 def test_readme_assets_and_live_demo_link():
@@ -66,17 +83,21 @@ def test_readme_assets_and_live_demo_link():
 
 def test_no_stale_screenshots_left_in_docs():
     allowed = {"index.html", "logo.png", "showcase.png", "hub_light.png",
-               "hub_dark.png", "pets_gallery.png", "web_pets"}
+               "hub_dark.png", "pets_gallery.png", "web_pets", ".nojekyll"}
     assert set(os.listdir(DOCS)) == allowed
 
 
 def test_index_has_live_sandbox_and_page_hooks():
     html = open(os.path.join(DOCS, "index.html"), encoding="utf-8").read()
     for needle in ('canvas id="stage"', "requestAnimationFrame", "pets.json",
+                   "pets.js", "VPET_MANIFEST",
                    "throwBall", "toggleLaser", "confused", "localStorage",
                    "releases/latest", "github.com/Alphalite07/Virtual-Pet"):
         assert needle in html, needle
-    # no external JS/CSS dependencies: the page is fully self-contained
-    assert "<script src=" not in html
+    # only the local manifest script: no external JS/CSS dependencies
+    scripts = re.findall(r'<script[^>]*src="([^"]+)"', html)
+    assert scripts == ["./web_pets/pets.js"], scripts
     assert '<link rel="stylesheet"' not in html
     assert "cdn." not in html
+    # no pixel reads, so file:// never hits a tainted-canvas error
+    assert "getImageData" not in html
