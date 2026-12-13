@@ -193,13 +193,27 @@ class PetManager:
         return [p for p in self.pets if p is not pet and not p.isHidden()]
 
     def remove_pet(self, pet):
+        """Dismiss one pet: stop its timers, HUD and bubble, then save."""
+        if pet is None:
+            return
         self.pets = [p for p in self.pets if p is not pet]
         for other in self.pets:  # nobody keeps chasing/grooming a removed pet
             if other.target_pet is pet:
                 other.target_pet = None
-        pet._timer.stop(); pet.close(); pet.deleteLater()
+        try:
+            pet._timer.stop()
+            pet.close()          # closeEvent hides + closes the HUD and bubble
+            pet.deleteLater()
+        except RuntimeError:
+            logger.debug("pet window already gone", exc_info=True)
         self.save_all()
         self._refresh_tray()
+        hub = getattr(self, "_hub", None)
+        if hub is not None and hub.isVisible():
+            try:
+                hub.refresh_pets()
+            except Exception:
+                logger.exception("hub refresh after pet removal failed")
 
     def toast(self, title, msg, icon="paw", duration=4.5):
         if ToastNotification is None:
@@ -765,7 +779,7 @@ class PetManager:
                 sub.menuAction().setIcon(QIcon(_ip("paw", 15, _c)))
                 _pet_icons = {"Call": "chat", "Sleep": "moon", "Click-through": "mouse",
                               "Customize": "palette", "Pet Journal": "book",
-                              "Capture": "video", "Remove": "trash"}
+                              "Capture": "video", "Dismiss": "trash"}
                 for _act in sub.actions():
                     for _p, _n in _pet_icons.items():
                         if _act.text().startswith(_p):
@@ -780,7 +794,7 @@ class PetManager:
             sub.addAction("Customize…", lambda pet=p: self.open_creator(pet))
             sub.addAction("Pet Journal", lambda pet=p: self.open_journal(pet))
             sub.addAction("Capture 3s GIF", lambda pet=p: self.start_gif_capture(pet))
-            sub.addAction("Remove", lambda pet=p: self.remove_pet(pet))
+            sub.addAction("Dismiss pet", lambda pet=p: self.remove_pet(pet))
 
     def _toggle_theme(self, on):
         self.settings["theme_dark"] = bool(on)

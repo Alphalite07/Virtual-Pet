@@ -221,8 +221,8 @@ try:
                                  QFrame, QGraphicsDropShadowEffect,
                                  QGraphicsOpacityEffect, QGridLayout, QHBoxLayout,
                                  QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                                 QProgressBar, QPushButton, QScrollArea, QSlider,
-                                 QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
+                                 QProgressBar, QPushButton, QScrollArea, QSizePolicy,
+                                 QSlider, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
     from .brand import emblem_pixmap
     from .icons import icon_pixmap, set_button_icon
     from .renderer import render_pixmap
@@ -378,6 +378,75 @@ try:
         def leaveEvent(self, e):
             if self._portrait_label is not None and self._pm_idle is not None:
                 self._portrait_label.setPixmap(self._pm_idle)
+            super().leaveEvent(e)
+
+    class _PackToggleButton(QPushButton):
+        """One Adopt / Active / Dismiss pill for a gallery card.
+
+        Inactive: a primary "Adopt" button.  Active: a quiet "Active" pill
+        that stays clickable; hovering it turns into a muted coral
+        "Dismiss" so the same click removes the pet again.
+        """
+
+        def __init__(self, dark=False):
+            super().__init__()
+            self._active = False
+            self._dark = bool(dark)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._sync()
+
+        def set_dark(self, dark):
+            self._dark = bool(dark)
+            self._sync()
+
+        def set_active(self, active):
+            self._active = bool(active)
+            self._sync()
+
+        def is_active(self):
+            return self._active
+
+        @staticmethod
+        def _tint(hex_color, alpha):
+            h = hex_color.lstrip("#")
+            r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+            return f"rgba({r}, {g}, {b}, {alpha})"
+
+        def _sync(self):
+            c = colors(self._dark)
+            if not self._active:
+                self.setObjectName("primaryBtn")
+                self.setStyleSheet("")
+                self.setText("Adopt")
+                self.setToolTip("Spawn this companion on the desktop")
+                return
+            self.setObjectName("pillBtn")
+            self._paint_active(c)
+            self.setToolTip("Click to dismiss this companion from the desktop")
+
+        def _paint_active(self, c):
+            self.setText("Active")
+            self.setStyleSheet(
+                "QPushButton { background: transparent; border: 1px solid %s;"
+                " border-radius: 13px; padding: 5px 12px; font-size: 12px;"
+                " color: %s; }" % (c["hairline_solid"], c["sub"]))
+
+        def _paint_dismiss(self, c):
+            self.setText("Dismiss")
+            self.setStyleSheet(
+                "QPushButton { background: %s; border: 1px solid %s;"
+                " border-radius: 13px; padding: 5px 12px; font-size: 12px;"
+                " font-weight: 600; color: %s; }"
+                % (self._tint(c["coral"], "0.12"), c["coral"], c["coral"]))
+
+        def enterEvent(self, e):
+            if self._active:
+                self._paint_dismiss(colors(self._dark))
+            super().enterEvent(e)
+
+        def leaveEvent(self, e):
+            if self._active:
+                self._paint_active(colors(self._dark))
             super().leaveEvent(e)
 
     class _CelPreview(QWidget):
@@ -1034,6 +1103,7 @@ try:
             lay = QVBoxLayout(page); lay.setContentsMargins(24, 18, 24, 20); lay.setSpacing(14)
 
             hero, hl = self._card(lay)
+            self._hero_card = hero
             row = QHBoxLayout(); row.setSpacing(32)
             row.addStretch(0)
             self.diorama = DioramaWidget()
@@ -1085,8 +1155,12 @@ try:
             hl.addLayout(row)
             self.bond_ring = None
 
+            # quiet 0-pet state: one line and one way forward
+            self._build_home_empty(lay)
+
             # chat card fills the page (no dead space)
             chat_card, cl = self._card(lay)
+            self._chat_card = chat_card
             head = QHBoxLayout()
             title = QLabel("Companion", objectName="h2"); head.addWidget(title)
             head.addStretch(1)
@@ -1112,6 +1186,62 @@ try:
             input_row.addWidget(self.chat_input, 1); input_row.addWidget(send)
             cl.addLayout(input_row)
             return page
+
+        def _build_home_empty(self, lay):
+            # a quiet card, centred in the page instead of stretching
+            wrap = QWidget(); wrap.setObjectName("hubPage")
+            wl = QVBoxLayout(wrap); wl.setContentsMargins(0, 0, 0, 0); wl.setSpacing(0)
+            wl.addStretch(1)
+            card, cl = self._card()
+            card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            cl.setContentsMargins(18, 24, 18, 24)
+            cl.setSpacing(8)
+            paw = QLabel()
+            paw.setPixmap(icon_pixmap("paw", 34, colors(self._dark)["sub"]))
+            paw.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cl.addWidget(paw)
+            title = QLabel("No companions on your desktop", objectName="heroName")
+            title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cl.addWidget(title)
+            hint = QLabel("Adopt one and it appears on your desktop right away.",
+                          objectName="hint")
+            hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cl.addWidget(hint)
+            row = QHBoxLayout()
+            row.addStretch(1)
+            browse = QPushButton("Browse Pets"); browse.setObjectName("primaryBtn")
+            try:
+                set_button_icon(browse, "paw", 16, "#FFFFFF")
+            except Exception:
+                pass
+            browse.clicked.connect(self._browse_pets)
+            row.addWidget(browse); row.addStretch(1)
+            cl.addLayout(row)
+            wl.addWidget(card)
+            wl.addStretch(1)
+            wrap.setVisible(False)
+            lay.addWidget(wrap, 1)
+            self._empty_card = wrap
+            self._browse_btn = browse
+
+        def _browse_pets(self):
+            """Empty-state jump: show the Pets gallery."""
+            if getattr(self, "_nav_buttons", None) and len(self._nav_buttons) > 1:
+                self._nav_buttons[1].setChecked(True)
+            self._switch_page(1)
+
+        def _show_home_empty(self, on):
+            """Toggle the Home page between the hero and the 0-pet card."""
+            if not hasattr(self, "_empty_card"):
+                return
+            on = bool(on)
+            self._empty_card.setVisible(on)
+            if hasattr(self, "_hero_card"):
+                self._hero_card.setVisible(not on)
+            if hasattr(self, "_chat_card"):
+                self._chat_card.setVisible(not on)
+            if on and hasattr(self, "pet_combo"):
+                self.pet_combo.setVisible(False)
 
         def _chip_clicked(self, text):
             low = text.lower()
@@ -1156,14 +1286,18 @@ try:
                 self.hero_name.setText("No companions yet")
                 self.hero_meta.setText("Adopt a pet in the Pets view")
                 self.diorama.set_pack(None)
+                self._show_home_empty(True)
                 return
+            self._show_home_empty(False)
             self.diorama.set_pack(self._pack_for(pet))
             self._refresh_hero()
 
         def _refresh_hero(self):
             pet = self._active_pet or self._combo_pet()
             if pet is None:
+                self._show_home_empty(True)
                 return
+            self._show_home_empty(False)
             self._active_pet = pet
             lvl, into, need = xp_progress(pet.bond.xp)
             self.hero_name.setText(pet.name)
@@ -1510,15 +1644,33 @@ try:
             name.setAlignment(Qt.AlignmentFlag.AlignCenter)
             name.setStyleSheet("font-size: 14px; font-weight: 600; background: transparent;")
             vl.addWidget(name)
-            btn = QPushButton()
-            active = pack.id in self._active_pack_ids()
-            if active:
-                btn.setText("Active"); btn.setObjectName("pillBtn"); btn.setEnabled(False)
-            else:
-                btn.setText("Adopt"); btn.setObjectName("primaryBtn")
-                btn.clicked.connect(lambda _=False, pid=pack.id: self._adopt_pack(pid))
+            btn = _PackToggleButton(self._dark)
+            btn.set_active(pack.id in self._active_pack_ids())
+            btn.clicked.connect(lambda _=False, pid=pack.id: self._toggle_pack(pid))
+            f._toggle_btn = btn
             vl.addWidget(btn)
             return f
+
+        def _toggle_pack(self, pack_id):
+            """Adopt when the pack is free, dismiss when it is on screen."""
+            if pack_id in self._active_pack_ids():
+                return self._dismiss_pack(pack_id)
+            self._adopt_pack(pack_id)
+            return None
+
+        def _dismiss_pack(self, pack_id):
+            """Remove every desktop pet of this pack, then refresh the card."""
+            victims = [p for p in self._pets()
+                       if (getattr(p, "cfg", None) or {}).get("sprite_pack") == pack_id]
+            for pet in victims:
+                if pet is self._active_pet:
+                    self._active_pet = None
+                try:
+                    self.manager.remove_pet(pet)
+                except Exception:
+                    logger.exception("could not dismiss pet %r", pack_id)
+            self.refresh_pets()
+            return len(victims)
 
         def _adopt_pack(self, pack_id):
             self._spawn_with_pack(pack_id)
@@ -1565,10 +1717,8 @@ try:
             if hasattr(self, "journal_combo"):
                 pass
             self._refresh_catalog()
-            if self._active_pet is None and self._pets():
-                self._select_pet(self._pets()[0])
-            elif self._active_pet is not None:
-                self._select_pet(self._active_pet)
+            pets = self._pets()
+            self._select_pet(self._active_pet or (pets[0] if pets else None))
 
         def _release_from_grid(self, pet):
             self.manager.remove_pet(pet)

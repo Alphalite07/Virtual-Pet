@@ -1704,7 +1704,8 @@ class PetWindow(QWidget):
         act_ct.triggered.connect(lambda on: self.set_click_through(on))
         m.addSeparator()
         m.addAction(f" Add another pet…", lambda: self.manager.open_creator(None) if self.manager else None)
-        m.addAction(f" Remove {self.name}", lambda: self.manager.remove_pet(self) if self.manager else self.close())
+        m.addAction(" Dismiss pet (put away)",
+                    lambda: self.manager.remove_pet(self) if self.manager else self.close())
         # stats footer (disabled item)
         s = self.brain.stats
         info = m.addAction(f"{self.name} the {self.breed['name']} · {self.brain.personality} · "
