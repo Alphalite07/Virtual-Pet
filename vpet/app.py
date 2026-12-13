@@ -274,6 +274,14 @@ class PetManager:
             if pet.target_item is item:
                 pet.target_item = None
 
+    def active_ball(self):
+        """Newest live thrown toy on the desktop (drives the confused beat)."""
+        for item in reversed(self.items):
+            if (getattr(item, "kind", "") == "toy" and not item.consumed
+                    and not getattr(item, "fading", False)):
+                return item
+        return None
+
     # ------------------------------------------------------------- ledges & laser
     def _poll_ledges(self):
         self.ledges = self._ledge_provider.snapshot(_all_screen_bounds())

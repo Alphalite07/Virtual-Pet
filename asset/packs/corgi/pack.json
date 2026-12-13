@@ -1,8 +1,8 @@
 {
   "id": "corgi",
   "name": "Corgi Puppy",
-  "frame_w": 232,
-  "frame_h": 214,
+  "frame_w": 237,
+  "frame_h": 224,
   "fps": 12.0,
   "anchor": [
     0.5,

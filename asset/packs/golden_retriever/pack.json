@@ -1,7 +1,7 @@
 {
   "id": "golden_retriever",
-  "name": "golden_retriever",
-  "frame_w": 225,
+  "name": "Golden Retriever",
+  "frame_w": 224,
   "frame_h": 224,
   "fps": 12.0,
   "anchor": [
@@ -145,5 +145,6 @@
       "row": 2,
       "frames": 1
     }
-  }
+  },
+  "breed_id": "golden_retriever"
 }

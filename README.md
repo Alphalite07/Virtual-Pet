@@ -9,6 +9,11 @@
 Fourteen HD Classic Cel pets that live on your Windows desktop, keep you
 company while you focus, and never get in your way.
 
+### [Open the Live Interactive Demo →](https://alphalite07.github.io/Virtual-Pet/)
+
+Play with all fourteen pets in your browser: pet them, drag them, throw a
+ball, chase the laser, and type a quick command. No install needed.
+
 </div>
 
 ![VPet HD Classic Cel pets](docs/showcase.png)
@@ -43,8 +48,16 @@ ride along when you move them, and fall safely when a window closes or hides.
 Turn it off in Settings.
 
 **Physics toys and a laser pointer** — throw a ball, a rope toy or a stick.
-It bounces on window ledges and furniture. The laser dot is click-through and
-stops on Esc or right-click.
+It bounces on window ledges and furniture, then fades out and despawns so old
+balls never pile up. The laser dot is click-through and stops on Esc or
+right-click. If a ball and the laser are on screen together, your pet freezes
+for a short, confused beat ("Ball?! Red dot?!") before the laser wins.
+
+**Quick-Chat on the pet** — click a pet and its slim HUD opens with a chat
+pill. Type `feed`, `roar`, `start 25m focus` or `how are you?`, press Enter,
+and the answer appears in the pet's speech bubble. Double-click the pet to
+put the cursor straight into the pill. Hover never steals focus from the app
+you are typing in.
 
 **Focus Studio** — a hair-thin 15, 25 or 45 minute timer with a quiet floating
 pill. Pet needs decay more slowly while you focus. Four ambient loops (rain,
@@ -74,6 +87,28 @@ commands: feed, play, laser, focus, tricks, summon, journal.
 **Calm chrome everywhere** — custom vector icons replace OS emoji, labels are
 transparent, and overlays (speech bubble, toast, HUD, palette, focus pill)
 follow the current theme. No `QMessageBox` dialogs.
+
+## The website in `docs/`
+
+`docs/index.html` is one self-contained page: a 60 FPS canvas sandbox that
+renders the real HD cel sheets, a pet picker for up to three companions,
+ball, laser, signature actions, sleep and quick chat. It needs no build step.
+
+The page loads sprite sheets from `docs/web_pets/`. To regenerate them after
+a cel import, run:
+
+```bash
+python scripts/export_web.py
+```
+
+To serve the page locally:
+
+```bash
+cd docs && python -m http.server 8000
+```
+
+For GitHub Pages, set **Settings → Pages → Deploy from a branch → `main` →
+`/docs`**. No workflow file is needed.
 
 ## Run from source
 
@@ -107,8 +142,11 @@ python -m pytest
 
 The suite covers the crash audit (full GUI lifecycle, theme switching, HD
 gallery, HUD, furniture, GIF capture, cel import, pet removal), persistence
-and migration, physics, focus and soundscape, and the UI rules (no emoji, no
-`QMessageBox`, no raw checkboxes in Settings).
+and migration, physics, focus and soundscape, the island cel slicer (zero
+bleeding claws on all 14 packs), HUD quick chat, the ball-and-laser confused
+beat, ball fade-out, and the UI rules (no emoji, no `QMessageBox`, no raw
+checkboxes in Settings). It also checks that every asset path in
+`docs/index.html` and `README.md` exists.
 
 ## Diagnostics
 

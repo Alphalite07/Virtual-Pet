@@ -1,8 +1,8 @@
 {
   "id": "giant_panda",
   "name": "Giant Panda",
-  "frame_w": 233,
-  "frame_h": 210,
+  "frame_w": 229,
+  "frame_h": 224,
   "fps": 12.0,
   "anchor": [
     0.5,

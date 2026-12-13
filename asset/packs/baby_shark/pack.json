@@ -1,7 +1,7 @@
 {
   "id": "baby_shark",
-  "name": "baby_shark",
-  "frame_w": 263,
+  "name": "Baby Shark",
+  "frame_w": 243,
   "frame_h": 224,
   "fps": 12.0,
   "anchor": [

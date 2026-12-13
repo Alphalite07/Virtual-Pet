@@ -11,10 +11,10 @@ import logging, time
 logger = logging.getLogger(__name__)
 
 try:
-    from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
+    from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
     from PyQt6.QtGui import QBrush, QColor, QFont, QPainter, QPen
-    from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
-                                 QVBoxLayout, QWidget)
+    from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit,
+                                 QPushButton, QVBoxLayout, QWidget)
     from .bubbles import bubble_position
     from .icons import icon_pixmap, set_button_icon
     from .theme import colors
@@ -79,16 +79,19 @@ try:
                         "hub": "home"}
 
         def __init__(self):
+            # Focus is allowed only for the Quick-Chat field: the window is
+            # shown without activating, so hover/pass-by never steals typing
+            # from another app.  A real click into the pill activates it.
             super().__init__(None, Qt.WindowType.FramelessWindowHint
                              | Qt.WindowType.WindowStaysOnTopHint
-                             | Qt.WindowType.Tool
-                             | Qt.WindowType.WindowDoesNotAcceptFocus)
+                             | Qt.WindowType.Tool)
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
             self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self.setObjectName("petHud")
             self.visible_now = False
             self.on_action = None   # callable(action_key)
+            self.on_chat = None     # callable(text) — Quick-Chat pill
             self._fade_t0 = 0.0
             self._fade_dir = 1
             self._dark = False
@@ -134,7 +137,26 @@ try:
                 lay.addWidget(b)
                 self.action_buttons[key] = b
                 self.action_buttons[key].setProperty("iconName", icon_name)
-            lay.addSpacing(2)
+            # quick-chat pill: hidden on plain hover, revealed on pet click
+            self.chat_row = QWidget(self._card)
+            chat_lay = QHBoxLayout(self.chat_row)
+            chat_lay.setContentsMargins(0, 0, 0, 0)
+            chat_lay.setSpacing(4)
+            self.chat_input = QLineEdit()
+            self.chat_input.setObjectName("hudChat")
+            self.chat_input.setFixedSize(196, 27)
+            self.chat_input.setPlaceholderText("Talk to your pet…")
+            self.chat_input.returnPressed.connect(self._send_chat)
+            self.chat_send = QPushButton()
+            self.chat_send.setObjectName("titleBtn")
+            self.chat_send.setFixedSize(27, 27)
+            self.chat_send.setToolTip("Send (Enter)")
+            self.chat_send.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self.chat_send.clicked.connect(self._send_chat)
+            chat_lay.addWidget(self.chat_input)
+            chat_lay.addWidget(self.chat_send)
+            self.chat_row.hide()
+            lay.addWidget(self.chat_row)
 
             # hidden stat readouts keep the public API stable
             self.bars = {}
@@ -152,6 +174,55 @@ try:
         def _fire(self, key):
             if self.on_action is not None:
                 self.on_action(key)
+
+        # ------------------------------------------------------- quick chat
+        @property
+        def chat_open(self):
+            return bool(self.chat_row.isVisible())
+
+        def reveal_chat(self, focus=False):
+            """Show the inline chat pill; `focus` gives it the keyboard."""
+            self.chat_row.show()
+            self.adjustSize()
+            if focus:
+                self.activateWindow()
+                self.raise_()
+                self.chat_input.setFocus(Qt.FocusReason.MouseFocusReason)
+
+        def hide_chat(self):
+            self.chat_input.clear()
+            if self.chat_input.hasFocus():
+                self.clearFocus()
+            self.chat_row.hide()
+            self.adjustSize()
+
+        def _send_chat(self):
+            text = self.chat_input.text().strip()
+            if not text:
+                return
+            self.chat_input.clear()
+            cb = self.on_chat
+            if cb is not None:
+                try:
+                    cb(text)
+                except Exception:
+                    logger.exception("quick chat failed")
+            self.chat_input.setFocus(Qt.FocusReason.OtherFocusReason)
+
+        def keyPressEvent(self, e):
+            if e.key() == Qt.Key.Key_Escape:
+                self.hide_chat()
+                self.hide_animated()
+                e.accept()
+                return
+            super().keyPressEvent(e)
+
+        def event(self, e):
+            if e.type() == QEvent.Type.WindowDeactivate and self.chat_open:
+                # clicking away from the pet app dismisses the chat cleanly
+                self.hide_chat()
+                self.hide_animated()
+            return super().event(e)
 
         def _apply_theme(self, dark):
             self._dark = bool(dark)
@@ -175,6 +246,15 @@ try:
                                           f" font-size: 10px;")
             self.bond_label.setStyleSheet(f"background: transparent; color: {c['sub']};"
                                           f" font-size: 10px;")
+            self.chat_input.setStyleSheet(
+                f"QLineEdit#hudChat {{ background: {c['bg']}; color: {c['text']};"
+                f" border: 1px solid {c['border']}; border-radius: 13px;"
+                f" padding: 2px 11px; font-size: 12px;"
+                f" selection-background-color: {c['accent_soft']}; }}")
+            try:
+                set_button_icon(self.chat_send, "send", 14, c["sub"])
+            except Exception:
+                pass
             self._card.setStyleSheet(
                 f"QFrame#hudCard {{ background: {c['card']}; border: 1px solid {c['hairline']};"
                 f" border-radius: 14px; }}"
@@ -203,6 +283,9 @@ try:
 
         # ---------------------------------------------------------- data/visibility
         def refresh(self, name, mood, bond_level, stats, dark=False, laser_on=False):
+            placeholder = f"Talk to {name}…"
+            if self.chat_input.placeholderText() != placeholder:
+                self.chat_input.setPlaceholderText(placeholder)
             self.name_label.setText(name)
             self.mood_label.setText(str(mood).capitalize())
             self._mood_dot.set_mood(mood)
@@ -231,6 +314,13 @@ try:
             self.show()
             if not self._timer.isActive():
                 self._timer.start()
+
+        def hide_now(self):
+            self._timer.stop()
+            self.visible_now = False
+            self.hide_chat()
+            self.setWindowOpacity(1.0)
+            self.hide()
 
         def hide_animated(self):
             if not self.visible_now:

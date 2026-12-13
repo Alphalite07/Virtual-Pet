@@ -119,8 +119,10 @@ def test_hud_hover_show_and_stats(app):
     pet._hud_cursor_over = lambda: True
     pet._tick(); app.processEvents()
     assert pet._hud is not None and pet._hud.visible_now
-    assert pet._hud.focusPolicy() == Qt.FocusPolicy.NoFocus
-    assert pet._hud.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
+    # hover shows the capsule without activating it; only a click into the
+    # Quick-Chat pill (or a double-click on the pet) may take the keyboard
+    assert pet._hud.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+    assert not (pet._hud.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus)
     assert pet._hud.name_label.text() == "Huddy"
     assert pet._hud.bars["hunger"].value == pet.brain.stats["hunger"]
     assert "Lv" in pet._hud.bond_label.text()

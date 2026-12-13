@@ -148,6 +148,16 @@ class ItemWindow(QWidget):
         self._timer = QTimer(self); self._timer.timeout.connect(self._step)
         if not self.body.asleep:
             self._timer.start(TICK_MS)
+        # toys fade out and despawn so old balls never pile up on the desktop
+        self.fading = False
+        self._fade_t0 = 0.0
+        self._settled_t = None
+        self.life_limit = 18.0 if kind == "toy" else 60.0
+        self._fade_timer = QTimer(self)
+        self._fade_timer.setInterval(90)
+        self._fade_timer.timeout.connect(self._fade_tick)
+        if kind == "toy":
+            self._fade_timer.start()
         self._apply()
 
     @property
@@ -170,8 +180,29 @@ class ItemWindow(QWidget):
 
     def _finish(self):
         self._timer.stop()
+        if hasattr(self, "_fade_timer"):
+            self._fade_timer.stop()
         self.close()
         self.deleteLater()
+
+    def _fade_tick(self):
+        """Smooth 0.6 s fade once settled (or after the play lifetime)."""
+        if self.consumed or self._done_notified:
+            self._fade_timer.stop()
+            return
+        now = time.monotonic()
+        if not self.fading:
+            settled = self._settled_t is not None and now - self._settled_t > 2.0
+            if not settled and now - self.born < self.life_limit:
+                return
+            self.fading = True
+            self._fade_t0 = now
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        op = max(0.0, 1.0 - (now - self._fade_t0) / 0.6)
+        self.setWindowOpacity(op)
+        if op <= 0.0:
+            self._fade_timer.stop()
+            self.consume()
 
     def closeEvent(self, e):
         self._timer.stop()
@@ -206,6 +237,8 @@ class ItemWindow(QWidget):
         self.update()
         if self.body.asleep:
             self._timer.stop()  # a resting item costs zero CPU
+            if self._settled_t is None:
+                self._settled_t = time.monotonic()
 
     def bounce_happy(self):
         self.body.kick(random.uniform(-80, 80), -300)
@@ -306,6 +339,11 @@ class PetWindow(QWidget):
         self._falling = False
         # laser-pointer state
         self._laser_anchor = None
+        # ball + laser "confused" beat
+        self._confused_seen = False
+        self._confused_until = 0.0
+        self._confused_next_glance = 0.0
+        self._confused_side = 1
         self._resize()
         # position (normalised against every connected screen, so a save
         # from a since-removed/moved monitor can't strand the pet)
@@ -470,6 +508,7 @@ class PetWindow(QWidget):
         if self._hud is None:
             self._hud = PetHUD()
             self._hud.on_action = self._hud_action
+            self._hud.on_chat = self.quick_chat
             sig = signature_actions(self.breed)
             if sig:
                 self._signature_state = sig[0][0]
@@ -490,13 +529,15 @@ class PetWindow(QWidget):
             return "tired"
         return "content"
 
-    def _show_hud(self):
+    def _show_hud(self, reveal_chat=False):
         hud = self._ensure_hud()
         dark = bool(self.manager.settings.get("theme_dark", False)) \
             if self.manager is not None and hasattr(self.manager, "settings") else False
         laser_on = bool(self._laser_pos() is not None)
         hud.refresh(self.name, self._mood_emoji(), self.bond.level,
                     self.brain.stats, dark=dark, laser_on=laser_on)
+        if reveal_chat:
+            hud.reveal_chat()
         a = self.head_global_rect()
         hud.place_above((a.x() - 30, a.y() - 80, a.width() + 60, a.height() + 90),
                         _all_screen_bounds())
@@ -579,12 +620,109 @@ class PetWindow(QWidget):
                           dark=bool(self.manager.settings.get("theme_dark", False))
                           if self.manager is not None and hasattr(self.manager, "settings") else False,
                           laser_on=self._laser_pos() is not None)
+        if self._hud.chat_open and self._hud.chat_input.hasFocus():
+            # never hide the pill while the user is typing in it
+            self._hud_leave_at = None
+            return
         if self._hud_cursor_over():
             self._hud_leave_at = None
         elif self._hud_leave_at is None:
             self._hud_leave_at = now
         elif now - self._hud_leave_at > 0.35:
             self._hide_hud()
+
+    # ------------------------------------------------------------ quick chat
+    def quick_chat(self, text):
+        """Run one line typed in the HUD pill; reply in the speech bubble."""
+        text = str(text or "").strip()
+        if not text:
+            return ""
+        from .hub import offline_reply, parse_command
+        cmd = parse_command(text, [self], self)
+        cmd["pet"] = self
+        try:
+            reply = self._run_quick_command(cmd)
+        except Exception:
+            logger.exception("quick chat failed: %r", text)
+            reply = "…that one slipped away. Try again?"
+        if reply:
+            self.say(reply, 2.8)
+        return reply
+
+    def _run_quick_command(self, cmd):
+        """Minimal offline executor for HUD chat (same actions as the Hub)."""
+        from .hub import offline_reply
+        kind = cmd.get("kind")
+        mgr = self.manager
+        fam = FAMILIES[self.breed["family"]]
+        if kind == "feed":
+            self._feed(fam["foods"][0], "food")
+            return f"{fam['foods'][0]} — yum!"
+        if kind == "play":
+            self._throw_toy(fam["toys"][0])
+            return f"{fam['toys'][0]}! Go get it!"
+        if kind in ("laser", "laser_on"):
+            if mgr is not None and hasattr(mgr, "toggle_laser"):
+                mgr.toggle_laser(True)
+            return "Red dot! Watch me!"
+        if kind == "laser_off":
+            if mgr is not None and hasattr(mgr, "toggle_laser"):
+                mgr.toggle_laser(False)
+            return "Aww… where did it go?"
+        if kind == "sleep":
+            if self.brain.state != "sleep":
+                self.toggle_sleep()
+            return "Good night…"
+        if kind == "wake":
+            if self.brain.state == "sleep":
+                self.toggle_sleep()
+            return "Awake and ready!"
+        if kind == "groom":
+            self.brush(); return "All brushed and shiny."
+        if kind == "bathe":
+            self.bathe(); return "Splish splash."
+        if kind == "trick":
+            key = cmd.get("arg")
+            if key in TRICKS and self.perform_trick(key):
+                return f"{TRICKS[key][0]}!"
+            return "That trick needs a stronger bond."
+        if kind in ("signature", "tricks"):
+            sig = signature_actions(self.breed)
+            if sig:
+                self.perform_species_action(sig[0][0])
+                return sig[0][1] + "!"
+            return "No signature move for this species."
+        if kind == "species_action" and cmd.get("arg"):
+            self.perform_species_action(cmd["arg"])
+            return {"mini_roar": "ROAR!", "stalk": "prowling…",
+                    "jaw_chomp": "chomp!", "bask": "basking in the warm spot",
+                    "hover": "hovering!", "breath_puff": "a warm puff of ember",
+                    "swim": "swim spin!"}.get(cmd["arg"], "…")
+        if kind == "focus_start":
+            if mgr is not None and hasattr(mgr, "start_focus"):
+                mgr.start_focus(cmd.get("minutes") or 25)
+            return f"Focus for {cmd.get('minutes') or 25} minutes — I'll sit with you."
+        if kind == "focus_pause":
+            if mgr is not None and hasattr(mgr, "toggle_focus_pause"):
+                mgr.toggle_focus_pause()
+            return "Focus paused."
+        if kind == "focus_stop":
+            if mgr is not None and hasattr(mgr, "stop_focus"):
+                mgr.stop_focus()
+            return "Focus stopped."
+        if kind == "perch":
+            self.brain.set_state("perch_walk")
+            return "Climbing up…"
+        if kind == "pet":
+            self.brain.react_petted(); self.hearts(4); self._bond_gain("pet")
+            return "hehe~"
+        if kind == "status":
+            return offline_reply({**cmd, "kind": "status"}, self)
+        if kind == "help":
+            return offline_reply({**cmd, "kind": "help"}, self)
+        if kind in ("greet", "chat"):
+            return offline_reply({**cmd, "kind": "greet" if kind == "greet" else "chat"}, self)
+        return offline_reply(cmd, self)
 
     def hearts(self, n=5):
         self.particles.hearts(n)
@@ -786,15 +924,58 @@ class PetWindow(QWidget):
         ctx, other = self._ctx()
         was = self.brain.state
         # seeking an item overrides brain state with locomotion
-        seeking = self.target_item is not None and not self.target_item.consumed and self.isVisible()
+        seeking = (self.target_item is not None and not self.target_item.consumed
+                   and not getattr(self.target_item, "fading", False) and self.isVisible())
         if seeking and self.target_item is not None and time.monotonic() - self.target_item.born > 12:
             self.target_item = None; seeking = False
         laser = self._laser_pos()
+        ball = (self.manager.active_ball()
+                if self.manager is not None and hasattr(self.manager, "active_ball") else None)
+        both = ball is not None and laser is not None and not self.dragging
+        if not both:
+            self._confused_seen = False
         laser_into = (laser is not None and self.brain.wants_laser() and not seeking
                       and not self.dragging
-                      and self.brain.state not in ("sleep", "perch_sleep", "eat", "drink", "picked"))
+                      and self.brain.state not in ("sleep", "perch_sleep", "eat", "drink",
+                                                   "picked", "confused"))
         focus_on = bool(ctx.get("focus_active"))
         dt_eff = dt * 0.35 if focus_on else dt  # cozy: needs decay slowly during focus
+        if self.brain.state == "confused":
+            # stand still, glance between the ball and the red dot, then pounce
+            now_c = time.monotonic()
+            self.brain.tick_stats(dt_eff)
+            if both and now_c >= self._confused_next_glance:
+                goal_x = ball.center().x() if self._confused_side > 0 else laser[0]
+                self.facing = 1 if goal_x >= self.center().x() else -1
+                self._confused_next_glance = now_c + 0.34
+                self._confused_side *= -1
+            if now_c >= self._confused_until or not both:
+                self._confused_seen = True
+                self.target_item = None
+                self._laser_anchor = None
+                if laser is not None:
+                    self.brain.set_state("laser_chase")  # the laser wins
+                else:
+                    self.brain.set_state("look_cursor", short=True)
+                self._on_enter_state(self.brain.state, other)
+            self._physics_tick(dt)
+            self._hud_tick()
+            self.update()
+            return
+        if both and not self._confused_seen and self.brain.state not in (
+                "sleep", "perch_sleep", "eat", "drink", "picked"):
+            self._confused_seen = True
+            self.brain.set_state("confused")
+            self._confused_until = time.monotonic() + self.rng.uniform(1.3, 1.6)
+            self._confused_next_glance = 0.0
+            self._confused_side = 1
+            self.particles.pop("?")
+            self.say(self.rng.choice(["Ball?! Red dot?! Wait…", "???"]), 1.8)
+            self.brain.tick_stats(dt_eff)
+            self._physics_tick(dt)
+            self._hud_tick()
+            self.update()
+            return
         if seeking:
             self.brain.state = "walk"
             self.brain.state_left = max(self.brain.state_left, 0.4)
@@ -1096,7 +1277,8 @@ class PetWindow(QWidget):
         return None
 
     def _seeking(self):
-        return self.target_item is not None and not self.target_item.consumed
+        return (self.target_item is not None and not self.target_item.consumed
+                and not getattr(self.target_item, "fading", False))
 
     def _arrived_at_item(self):
         if not self.target_item: return False
@@ -1417,13 +1599,20 @@ class PetWindow(QWidget):
                 else:
                     self.brain.react_petted(); self.hearts(4); self.play_sound("happy"); self._bond_gain("pet")
                     self.say(self.rng.choice(["", "hehe~", "purr…", " "]), 1.2)
-                    self._show_hud()
+                    self._show_hud(reveal_chat=True)
             self._press = None
         e.accept()
 
     def mouseDoubleClickEvent(self, e):
         self.brain.set_state("play"); self.hearts(4); self.play_sound("excited")
         self._slow_blink_until = time.monotonic() + 0.9  # affectionate slow blink
+        # double-click = open the quick-chat pill with the keyboard ready
+        self._show_hud()
+        if self._hud is not None:
+            self._hud.reveal_chat(focus=True)
+            a = self.head_global_rect()
+            self._hud.place_above((a.x() - 30, a.y() - 80, a.width() + 60, a.height() + 90),
+                                  _all_screen_bounds())
         e.accept()
 
     def set_click_through(self, on):

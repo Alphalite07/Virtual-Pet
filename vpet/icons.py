@@ -86,6 +86,7 @@ _PATHS = {
     "box": '<path d="M3.5 8.5h17v11h-17Z"/><path d="M3.5 8.5 6 4.5h12l2.5 4"/>'
            '<path d="M12 8.5v11"/>',
     "chevron": '<path d="M8.5 5l7 7-7 7"/>',
+    "send": '<path d="M20.5 3.5 4 10l6.5 2.6L13 20Z"/><path d="M10.5 12.6 20.5 3.5"/>',
     "dot": '<circle cx="12" cy="12" r="3.2" fill="{c}" stroke="none"/>',
     "leaf": '<path d="M4.5 19.5c0-8 5-15 15-15 0 10-7 15-15 15Z"/><path d="M4.5 19.5 14 10"/>',
     "cookie": '<circle cx="12" cy="12" r="8.6"/><circle cx="9" cy="9.5" r="1.2" fill="{c}" stroke="none"/>'

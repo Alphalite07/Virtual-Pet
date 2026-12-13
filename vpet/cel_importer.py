@@ -30,6 +30,7 @@ Pipeline
 """
 from __future__ import annotations
 import ctypes, json, logging, math
+from array import array
 from collections import deque
 from pathlib import Path
 
@@ -76,7 +77,8 @@ PRESET_BREED_MAP = {
     "black_panther": "black_panther", "snow_leopard": "snow_leopard",
     "baby_dragon": "baby_dragon", "alligator": "alligator",
     "red_fox": "fox", "arctic_wolf": "arctic_wolf",
-    "giant_panda": "giant_panda",
+    "giant_panda": "giant_panda", "golden_retriever": "golden_retriever",
+    "kitsune_fox": "kitsune", "panda": "panda",
 }
 STATE_CHOICES = ROW_STATE_DEFAULTS + ["run"]
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".apng"}
@@ -468,6 +470,181 @@ def slice_islands(img, min_area=80):
     return rows
 
 
+def _label_components(buf, w, h, alpha_thresh=24):
+    """8-connected opaque components: [(label, area, (x0,y0,x1,y1))].
+
+    ``labels`` is returned too so callers can extract only the pixels that
+    belong to a given island (no rectangular bleed from a neighbouring
+    pose).  Pure Python BFS over opaque pixels only.
+    """
+    labels = array("i", [0]) * (w * h)
+    comps = []
+    for start in range(w * h):
+        if labels[start] or buf[start * 4 + 3] <= alpha_thresh:
+            continue
+        label = len(comps) + 1
+        labels[start] = label
+        stack = [start]
+        area = 0
+        minx = maxx = start % w
+        miny = maxy = start // w
+        while stack:
+            idx = stack.pop()
+            area += 1
+            x, y = idx % w, idx // w
+            if x < minx: minx = x
+            if x > maxx: maxx = x
+            if y < miny: miny = y
+            if y > maxy: maxy = y
+            x0 = x - 1 if x > 0 else 0
+            x1 = x + 1 if x < w - 1 else w - 1
+            y0 = y - 1 if y > 0 else 0
+            y1 = y + 1 if y < h - 1 else h - 1
+            for ny in range(y0, y1 + 1):
+                base = ny * w
+                for nx in range(x0, x1 + 1):
+                    nidx = base + nx
+                    if not labels[nidx] and buf[nidx * 4 + 3] > alpha_thresh:
+                        labels[nidx] = label
+                        stack.append(nidx)
+        comps.append((label, area, (minx, miny, maxx + 1, maxy + 1)))
+    return labels, comps
+
+
+def _rect_gap(a, b):
+    """Shortest pixel gap between two (x0,y0,x1,y1) rects (0 if they touch)."""
+    dx = max(0, max(a[0], b[0]) - min(a[2], b[2]))
+    dy = max(0, max(a[1], b[1]) - min(a[3], b[3]))
+    return math.hypot(dx, dy)
+
+
+def _cluster_rows(items, rows):
+    """Split islands into `rows` bands by vertical centre (1-D k-means),
+    then sort each band left-to-right."""
+    if not items:
+        return []
+    cys = sorted((b[1] + b[3]) / 2 for _l, _a, b in items)
+    if rows <= 1 or len(items) <= rows:
+        return [sorted(items, key=lambda c: (c[2][0] + c[2][2]) / 2)]
+    cents = [cys[int((i + 0.5) * len(cys) / rows)] for i in range(rows)]
+    cents.sort()
+    groups = [[] for _ in range(rows)]
+    for _ in range(12):
+        groups = [[] for _ in range(rows)]
+        for it in items:
+            cy = (it[2][1] + it[2][3]) / 2
+            gi = min(range(rows), key=lambda k: abs(cents[k] - cy))
+            groups[gi].append(it)
+        new = []
+        for k, grp in enumerate(groups):
+            if grp:
+                new.append(sum((g[2][1] + g[2][3]) / 2 for g in grp) / len(grp))
+            else:
+                new.append(cents[k])
+        new.sort()
+        if all(abs(a - b) < 0.5 for a, b in zip(new, cents)):
+            cents = new
+            break
+        cents = new
+    rows_out = [[g for g in groups[k]] for k in range(rows)]
+    for r in rows_out:
+        r.sort(key=lambda c: (c[2][0] + c[2][2]) / 2)
+    return rows_out
+
+
+def slice_islands_43(img, rows=3, cols=4):
+    """Keyed Classic Cel slicer: 12 character islands, zero grid bleed.
+
+    1. Label 8-connected opaque components on the *already keyed* sheet.
+    2. Drop sparkle watermarks (tiny, bottom-right corner).
+    3. Merge small detached pieces (bubbles, motion lines, overhanging
+       claws) into the nearest main character component by bbox gap.
+    4. Cluster the 12 mains into 3 visual rows x 4 columns and copy only
+       that island's own pixels into a tight crop — a pose can never pick
+       up pixels from the pose above/below it.
+
+    Returns a rows x cols list of tight QImages, or None when the sheet
+    does not contain a clean 12-pose layout (caller may fall back).
+    """
+    buf, w, h = _buffer(img)
+    if w == 0 or h == 0:
+        return None
+    labels, comps = _label_components(buf, w, h)
+    if not comps:
+        return None
+    comps.sort(key=lambda c: c[1], reverse=True)
+    max_area = comps[0][1]
+    main_min = max(120.0, 0.10 * max_area)
+    mains = [c for c in comps if c[1] >= main_min]
+    smalls = [c for c in comps if c[1] < main_min]
+    if len(mains) > rows * cols:
+        # keep the biggest 12; the rest may be detached bits to merge
+        mains = mains[:rows * cols]
+        keep = {c[0] for c in mains}
+        smalls = [c for c in comps if c[0] not in keep]
+    if len(mains) < rows * cols:
+        return None
+    # drop tiny bottom-right watermark sparkles before merging
+    max_gap = max(6.0, 0.030 * max(w, h))
+    kept_smalls = []
+    for c in smalls:
+        b = c[2]
+        cxm, cym = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        if c[1] < 0.015 * max_area and cxm > 0.86 * w and cym > 0.86 * h:
+            continue  # signature watermark, never part of a pet
+        kept_smalls.append(c)
+    extra = {c[0]: set() for c in mains}
+    for c in kept_smalls:
+        best = min(mains, key=lambda m: _rect_gap(c[2], m[2]))
+        if _rect_gap(c[2], best[2]) <= max_gap:
+            extra[best[0]].add(c[0])
+        # isolated far-away specks are ignored entirely
+    islands = []
+    for label, area, b in mains:
+        ids = extra[label] | {label}
+        xs = [b[0]] + [c[2][0] for c in kept_smalls if c[0] in ids]
+        ys = [b[1]] + [c[2][1] for c in kept_smalls if c[0] in ids]
+        xe = [b[2]] + [c[2][2] for c in kept_smalls if c[0] in ids]
+        ye = [b[3]] + [c[2][3] for c in kept_smalls if c[0] in ids]
+        islands.append((label, area, (min(xs), min(ys), max(xe), max(ye)), ids))
+    rows_out = _cluster_rows([(l, a, b) for l, a, b, _ids in islands], rows)
+    by_label = {it[0]: it for it in islands}
+    clean_rows = []
+    used = 0
+    for r in range(rows):
+        band = rows_out[r] if r < len(rows_out) else []
+        band = [by_label[it[0]] for it in band if it[0] in by_label]
+        band.sort(key=lambda it: (it[2][0] + it[2][2]) / 2)
+        if len(band) > cols:
+            band = sorted(band, key=lambda it: it[1], reverse=True)[:cols]
+            band.sort(key=lambda it: (it[2][0] + it[2][2]) / 2)
+        if len(band) != cols:
+            return None
+        used += len(band)
+        clean_rows.append(band)
+    if used != rows * cols:
+        return None
+    out = []
+    for band in clean_rows:
+        row_cells = []
+        for _label, _area, bbox, ids in band:
+            bx0, by0, bx1, by1 = bbox
+            bw, bh = bx1 - bx0, by1 - by0
+            if bw <= 0 or bh <= 0:
+                return None
+            cell = bytearray(bw * bh * 4)
+            for yy in range(by0, by1):
+                src = (yy * w + bx0) * 4
+                dst = (yy - by0) * bw * 4
+                for xx in range(bw):
+                    if labels[(yy * w + bx0) + xx] in ids:
+                        si = src + xx * 4
+                        cell[dst + xx * 4: dst + xx * 4 + 4] = buf[si: si + 4]
+            row_cells.append(_from_buffer(cell, bw, bh))
+        out.append(row_cells)
+    return out
+
+
 def remove_watermarks(img):
     """Remove tiny isolated sparkle watermarks from a cell's bottom-right
     corner zone (bottom 20% x right 20%) only: components under 2% of the
@@ -613,8 +790,10 @@ def collect_state_frames(source, *, mode="grid", rows=1, cols=1,
     img = remove_background(_cap(seq[0][1], max_side), bg_mode, tolerance)
     row_states = list(row_states or ROW_STATE_DEFAULTS)
     if mode == "preset43":
-        grid = slice_grid(img, 3, 4)
-        grid = [[remove_watermarks(c) for c in row] for row in grid]
+        grid = slice_islands_43(img)
+        if grid is None:  # uncommon layout: keep the legacy uniform grid
+            grid = slice_grid(img, 3, 4)
+            grid = [[remove_watermarks(c) for c in row] for row in grid]
         for st, (r, c0, n, _extra) in PRESET43_MAP.items():
             for cell in grid[r][c0:c0 + n]:
                 if tight_crop(cell) is not None:
@@ -674,8 +853,10 @@ def _build_pack_preset43(source, dest_root, *, name, tolerance, bg_mode,
     if kind != "image":
         raise PackError("the Classic 4x3 preset needs a single sheet image")
     img = remove_background(_cap(seq[0][1], _MAX_SOURCE), bg_mode, tolerance)
-    grid = slice_grid(img, 3, 4)
-    grid = [[remove_watermarks(c) for c in row] for row in grid]
+    grid = slice_islands_43(img)
+    if grid is None:  # uncommon layout: keep the legacy uniform grid
+        grid = slice_grid(img, 3, 4)
+        grid = [[remove_watermarks(c) for c in row] for row in grid]
     flat = [c for row in grid for c in row]
     aligned, cw, ch = align_frames(flat, target_h=frame_target_h)
     if len(aligned) != 12:
@@ -691,10 +872,13 @@ def _build_pack_preset43(source, dest_root, *, name, tolerance, bg_mode,
     _display = {"white_tiger": "White Tiger", "bengal_tiger": "Bengal Tiger",
                 "black_panther": "Black Panther", "lion_cub": "Lion Cub",
                 "snow_leopard": "Snow Leopard", "baby_dragon": "Baby Dragon",
-                "alligator": "Alligator", "baby_trex": "Baby T-Rex",
-                "corgi": "Corgi Puppy", "calico_cat": "Calico Kitten",
-                "red_fox": "Red Fox", "arctic_wolf": "Arctic Wolf",
-                "giant_panda": "Giant Panda", "axolotl": "Pink Axolotl"}
+                "alligator": "Alligator",                 "baby_trex": "Baby T-Rex", "corgi": "Corgi Puppy",
+                "calico_cat": "Calico Kitten", "red_fox": "Red Fox",
+                "arctic_wolf": "Arctic Wolf", "giant_panda": "Giant Panda",
+                "axolotl": "Pink Axolotl", "kitsune_fox": "Kitsune Fox",
+                "golden_retriever": "Golden Retriever",
+                "baby_elephant": "Baby Elephant", "baby_shark": "Baby Shark",
+                "green_kitten": "Green Kitten", "panda": "Panda"}
     pack_name = name or _display.get(_sanitize_id(Path(source).stem),
                                      Path(source).stem)
     pack_id = _sanitize_id(Path(source).stem) if not name else _sanitize_id(pack_name)

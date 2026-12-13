@@ -17,7 +17,8 @@ STATES = ["idle", "walk", "run", "sit", "sleep", "wake", "stretch", "jump",
           "perch_walk", "perch_sleep", "laser_chase", "laser_crouch",
           "focus_buddy", "trick_roll", "trick_backflip", "zoomies", "gift_bring",
           "yawn_stretch", "sneeze", "chase_tail", "ruffle", "wall_climb", "cowork_tap",
-          "stalk", "mini_roar", "jaw_chomp", "bask", "hover", "breath_puff", "swim"]
+          "stalk", "mini_roar", "jaw_chomp", "bask", "hover", "breath_puff", "swim",
+          "confused"]
 
 _DUR = {"idle": (3, 7), "walk": (2.5, 6), "run": (2, 4), "sit": (3, 6),
         "sleep": (14, 26), "stretch": (1.6, 2.2), "jump": (0.7, 1.1),
@@ -33,7 +34,8 @@ _DUR = {"idle": (3, 7), "walk": (2.5, 6), "run": (2, 4), "sit": (3, 6),
         "yawn_stretch": (2.2, 3.2), "sneeze": (0.9, 1.2),
         "chase_tail": (2.0, 3.0), "ruffle": (1.4, 2.0), "wall_climb": (3, 5), "cowork_tap": (2, 4),
         "stalk": (3, 5), "mini_roar": (1.6, 2.4), "jaw_chomp": (1.4, 2.2), "bask": (8, 14),
-        "hover": (2.5, 4), "breath_puff": (1.6, 2.4), "swim": (3, 6)}
+        "hover": (2.5, 4), "breath_puff": (1.6, 2.4), "swim": (3, 6),
+        "confused": (1.3, 1.6)}
 
 class PetBrain:
     def __init__(self, breed, personality="playful", rng=None, stats=None):

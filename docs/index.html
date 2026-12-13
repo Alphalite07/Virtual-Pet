@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VPet — quiet desktop companions</title>
+<meta name="description" content="VPet brings fourteen hand-inked HD Classic Cel companions to your Windows desktop. Feed them, play, focus together. Try the live sandbox in your browser.">
+<link rel="icon" href="logo.png" type="image/png">
+<style>
+  :root{
+    --bg:#FAF9F7; --surface:#FFFFFF; --surface-2:#F4F2EE; --text:#161615;
+    --sub:#78756E; --line:rgba(22,22,21,.07); --line-strong:rgba(22,22,21,.13);
+    --accent:#4F7D45; --accent-ink:#FFFFFF; --accent-soft:#EDF2EA;
+    --stage-a:#F5F2EC; --stage-b:#E9E4DA; --stage-ink:#1B1A18;
+    --shadow:0 1px 2px rgba(22,22,21,.04), 0 18px 50px -22px rgba(22,22,21,.18);
+    --radius:18px;
+  }
+  html[data-theme="dark"]{
+    --bg:#0D0E10; --surface:#15171B; --surface-2:#1A1D22; --text:#F4F3EF;
+    --sub:#8A8D93; --line:rgba(255,255,255,.07); --line-strong:rgba(255,255,255,.12);
+    --accent:#6FA563; --accent-ink:#0D0E10; --accent-soft:rgba(111,165,99,.14);
+    --stage-a:#1C2129; --stage-b:#12151A; --stage-ink:#F4F3EF;
+    --shadow:0 1px 2px rgba(0,0,0,.4), 0 24px 60px -26px rgba(0,0,0,.65);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:"Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+    font-size:16px; line-height:1.55; -webkit-font-smoothing:antialiased;
+    transition:background .35s ease,color .35s ease;
+  }
+  h1,h2,h3{margin:0; font-weight:600; letter-spacing:-.035em; line-height:1.08}
+  p{margin:0}
+  a{color:inherit; text-decoration:none}
+  button{font:inherit; color:inherit; cursor:pointer; background:none; border:none}
+  img{max-width:100%; display:block}
+  .wrap{width:min(1180px, calc(100% - 48px)); margin:0 auto}
+  .mono{font-variant-numeric:tabular-nums}
+  .eyebrow{
+    font-size:11px; letter-spacing:.16em; text-transform:uppercase;
+    color:var(--sub); font-weight:600;
+  }
+  .muted{color:var(--sub)}
+
+  /* ---------------------------------------------------------------- header */
+  header{
+    position:sticky; top:0; z-index:20;
+    backdrop-filter:blur(18px) saturate(140%);
+    background:color-mix(in srgb, var(--bg) 78%, transparent);
+    border-bottom:1px solid var(--line);
+  }
+  .nav{display:flex; align-items:center; gap:26px; height:66px}
+  .brand{display:flex; align-items:center; gap:10px; font-weight:600; letter-spacing:-.02em; font-size:17px}
+  .brand img{width:30px; height:30px; border-radius:9px}
+  .nav-links{display:flex; gap:22px; margin-left:auto; font-size:14px; color:var(--sub)}
+  .nav-links a:hover{color:var(--text)}
+  .theme-btn{
+    display:inline-flex; align-items:center; gap:8px; height:36px; padding:0 14px;
+    border:1px solid var(--line-strong); border-radius:999px; font-size:13px; color:var(--text);
+    background:var(--surface);
+  }
+  .theme-btn:hover{border-color:var(--sub)}
+  .theme-btn .dot{width:8px;height:8px;border-radius:50%;background:var(--accent)}
+
+  /* ------------------------------------------------------------------ hero */
+  .hero{padding:64px 0 28px}
+  .hero-grid{display:grid; grid-template-columns:minmax(0,4.6fr) minmax(0,7.4fr); gap:48px; align-items:center}
+  .hero-grid > *{min-width:0}
+  .stage-card{min-width:0; max-width:100%}
+  .hero h1{font-size:clamp(34px, 3.9vw, 50px)}
+  .hero h1 em{font-style:normal; color:var(--accent)}
+  .lede{margin-top:18px; font-size:17px; color:var(--sub); max-width:40ch}
+  .hero-actions{display:flex; gap:12px; flex-wrap:wrap; margin-top:28px}
+  .btn{
+    display:inline-flex; align-items:center; justify-content:center; gap:9px;
+    height:46px; padding:0 22px; border-radius:999px; font-size:14.5px; font-weight:600;
+    border:1px solid transparent; transition:transform .15s ease, background .2s ease, border-color .2s ease;
+  }
+  .btn:hover{transform:translateY(-1px)}
+  .btn-primary{background:var(--accent); color:var(--accent-ink)}
+  .btn-ghost{border-color:var(--line-strong); background:var(--surface)}
+  .btn-ghost:hover{border-color:var(--sub)}
+  .hero-note{margin-top:16px; font-size:12.5px; color:var(--sub)}
+
+  /* ----------------------------------------------------------------- stage */
+  .stage-card{
+    background:var(--surface); border:1px solid var(--line); border-radius:26px;
+    padding:14px; box-shadow:var(--shadow); position:relative;
+  }
+  .stage-head{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:6px 8px 12px; font-size:12px; color:var(--sub);
+  }
+  .stage-title{display:flex; align-items:center; gap:8px; font-weight:600; color:var(--text); font-size:13px}
+  .stage-title .live{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
+  .stage-canvas-wrap{
+    position:relative; border-radius:16px; overflow:hidden; border:1px solid var(--line);
+    background:linear-gradient(180deg,var(--stage-a),var(--stage-b));
+  }
+  canvas#stage{display:block; width:100%; height:clamp(286px, 33vw, 384px); cursor:default; touch-action:none}
+  canvas#stage.laser-on{cursor:crosshair}
+  .stage-hint{
+    position:absolute; left:12px; top:10px; font-size:11px; color:var(--sub);
+    background:color-mix(in srgb, var(--surface) 78%, transparent); border:1px solid var(--line);
+    padding:4px 10px; border-radius:999px; pointer-events:none;
+  }
+  .stage-tools{display:flex; align-items:center; gap:8px; padding:12px 4px 2px; flex-wrap:wrap}
+  .tool{
+    display:inline-flex; align-items:center; gap:7px; height:36px; padding:0 14px;
+    border-radius:999px; border:1px solid var(--line-strong); background:var(--surface);
+    font-size:13px; font-weight:600; color:var(--text);
+  }
+  .tool:hover{border-color:var(--sub)}
+  .tool[aria-pressed="true"]{background:var(--accent); border-color:var(--accent); color:var(--accent-ink)}
+  .tool svg{width:15px; height:15px; stroke:currentColor; fill:none; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round}
+  .chat{
+    display:flex; align-items:center; gap:6px; margin-left:auto;
+    border:1px solid var(--line-strong); border-radius:999px; background:var(--surface-2);
+    padding:3px 4px 3px 14px; min-width:220px; flex:1 1 220px; max-width:330px;
+  }
+  .chat input{
+    border:none; outline:none; background:transparent; color:var(--text);
+    font:inherit; font-size:13px; width:100%; min-width:0;
+  }
+  .chat input::placeholder{color:var(--sub)}
+  .chat button{
+    width:30px; height:30px; border-radius:50%; display:grid; place-items:center;
+    background:var(--accent); color:var(--accent-ink); flex:none;
+  }
+  .chat button svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+
+  .picker{
+    display:grid; grid-auto-flow:column; grid-template-rows:repeat(2, minmax(0, 1fr));
+    gap:6px; overflow-x:auto; padding:12px 2px 4px; width:100%; min-width:0; max-width:100%;
+    scrollbar-width:thin; scrollbar-color:var(--line-strong) transparent;
+  }
+  .picker::-webkit-scrollbar{height:6px}
+  .picker::-webkit-scrollbar-thumb{background:var(--line-strong); border-radius:3px}
+  .picker::-webkit-scrollbar-track{background:transparent}
+  .pick{
+    width:66px; border-radius:12px; border:1px solid var(--line);
+    background:var(--surface); padding:4px 3px 5px; text-align:center;
+    color:var(--sub); font-size:9.5px; letter-spacing:-.01em; line-height:1.15;
+  }
+  .pick img{width:36px; height:36px; margin:0 auto 2px; object-fit:contain}
+  .pick:hover{border-color:var(--sub); color:var(--text)}
+  .pick.on{border-color:var(--accent); background:var(--accent-soft); color:var(--text)}
+  .pick span{display:flex; align-items:center; justify-content:center; min-height:21px; line-height:1.1; text-align:center}
+
+  /* -------------------------------------------------------------- sections */
+  section{padding:76px 0}
+  section.tight{padding-top:20px}
+  .section-head{display:flex; align-items:end; justify-content:space-between; gap:24px; margin-bottom:28px}
+  .section-head h2{font-size:clamp(26px, 2.6vw, 34px)}
+  .section-head p{color:var(--sub); font-size:14.5px; max-width:46ch}
+  .cards{display:grid; grid-template-columns:repeat(3,1fr); gap:16px}
+  .card{
+    background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);
+    padding:24px; box-shadow:0 1px 2px rgba(22,22,21,.03);
+  }
+  .card .num{font-size:11px; letter-spacing:.14em; color:var(--sub); text-transform:uppercase}
+  .card h3{font-size:18px; margin-top:12px; letter-spacing:-.02em}
+  .card p{margin-top:8px; font-size:14px; color:var(--sub)}
+  .icon-chip{
+    width:38px;height:38px;border-radius:12px;background:var(--accent-soft);color:var(--accent);
+    display:grid;place-items:center;margin-bottom:16px;
+  }
+  .icon-chip svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+  .shots{display:grid; grid-template-columns:1.35fr 1fr; gap:16px}
+  .shot{
+    border:1px solid var(--line); border-radius:var(--radius); overflow:hidden;
+    background:var(--surface); box-shadow:var(--shadow);
+  }
+  .shot img{width:100%; height:auto}
+  .shot figcaption{padding:12px 18px 14px; font-size:12.5px; color:var(--sub); border-top:1px solid var(--line)}
+  .shot.wide{grid-column:1 / -1}
+
+  .download{
+    border-radius:28px; border:1px solid var(--line); overflow:hidden;
+    background:
+      radial-gradient(900px 320px at 12% -10%, var(--accent-soft), transparent 60%),
+      var(--surface);
+    padding:clamp(28px, 5vw, 56px); display:flex; align-items:center; gap:32px; flex-wrap:wrap;
+  }
+  .download h2{font-size:clamp(26px, 3vw, 38px); max-width:22ch}
+  .download p{margin-top:12px; color:var(--sub); font-size:14.5px; max-width:50ch}
+  .download .actions{display:flex; gap:12px; flex-wrap:wrap; margin-left:auto}
+  .fine{font-size:12px; color:var(--sub); margin-top:10px}
+
+  footer{border-top:1px solid var(--line); padding:30px 0 44px; font-size:13px; color:var(--sub)}
+  .foot{display:flex; gap:18px; align-items:center; flex-wrap:wrap}
+  .foot .right{margin-left:auto; display:flex; gap:18px}
+  .foot a:hover{color:var(--text)}
+
+  @media (max-width: 980px){
+    .hero-grid{grid-template-columns:1fr; gap:30px}
+    .cards{grid-template-columns:1fr 1fr}
+    .shots{grid-template-columns:1fr}
+    .nav-links{display:none}
+  }
+  @media (max-width: 640px){
+    .wrap{width:calc(100% - 32px)}
+    .hero{padding-top:40px}
+    .cards{grid-template-columns:1fr}
+    .download .actions{margin-left:0}
+    .chat{max-width:none; min-width:0}
+    .stage-hint{display:none}
+  }
+  @media (prefers-reduced-motion: reduce){
+    html{scroll-behavior:auto}
+    .btn:hover{transform:none}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="#top"><img src="logo.png" alt="VPet logo"> VPet</a>
+    <nav class="nav-links">
+      <a href="#playground">Playground</a>
+      <a href="#features">Features</a>
+      <a href="#screens">Screens</a>
+      <a href="#download">Download</a>
+    </nav>
+    <button class="theme-btn" id="themeBtn" aria-label="Switch light or dark theme">
+      <span class="dot" aria-hidden="true"></span><span id="themeLabel">Dark</span>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <p class="eyebrow">HD Classic Cel · Windows desktop</p>
+        <h1>Small companions.<br><em>Quietly</em> alive.</h1>
+        <p class="lede">Fourteen hand-inked animals that live on your desktop. Pet them, throw a ball, chase the laser, or share a focus session. No noise. No clutter.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#playground">Try the live sandbox</a>
+          <a class="btn btn-ghost" href="https://github.com/Alphalite07/Virtual-Pet/releases/latest">Download for Windows</a>
+        </div>
+        <p class="hero-note">Runs in your browser, no install. The desktop app is a single <span class="mono">VPet.exe</span>.</p>
+      </div>
+
+      <div class="stage-card" id="playground">
+        <div class="stage-head">
+          <span class="stage-title"><span class="live" aria-hidden="true"></span> Live sandbox</span>
+          <span class="mono" id="stageMeta">1 companion</span>
+        </div>
+        <div class="stage-canvas-wrap">
+          <canvas id="stage" width="900" height="380" aria-label="Interactive desktop pet sandbox"></canvas>
+          <span class="stage-hint">Click to pet · drag to move · double-click for a trick</span>
+        </div>
+        <div class="stage-tools">
+          <button class="tool" id="ballBtn" aria-pressed="false" title="Throw a ball">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5c3 3.4 3 8.6 0 17M4.2 8.5c5 1.6 10.6 1.6 15.6 0M4.2 15.5c5-1.6 10.6-1.6 15.6 0"/></svg>
+            Ball
+          </button>
+          <button class="tool" id="laserBtn" aria-pressed="false" title="Toggle the laser pointer">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>
+            Laser
+          </button>
+          <button class="tool" id="actBtn" title="Species signature action">
+            <svg viewBox="0 0 24 24"><path d="M10 3.5l1.4 3.9L15.5 9l-4.1 1.6L10 14.5l-1.4-3.9L4.5 9l4.1-1.6Z"/><path d="M17.5 13l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8Z"/></svg>
+            <span id="actLabel">Roar</span>
+          </button>
+          <button class="tool" id="sleepBtn" aria-pressed="false" title="Sleep or wake">
+            <svg viewBox="0 0 24 24"><path d="M20 14.5A8.2 8.2 0 1 1 9.5 4 6.6 6.6 0 0 0 20 14.5Z"/></svg>
+            Sleep
+          </button>
+          <form class="chat" id="chatForm" autocomplete="off">
+            <input id="chatInput" type="text" placeholder="Talk to your pet…" aria-label="Talk to your pet">
+            <button type="submit" aria-label="Send">
+              <svg viewBox="0 0 24 24"><path d="M20.5 3.5 4 10l6.5 2.6L13 20Z"/><path d="M10.5 12.6 20.5 3.5"/></svg>
+            </button>
+          </form>
+        </div>
+        <div class="picker" id="picker" aria-label="Choose companions"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="tight">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Why it feels calm</p>
+          <h2>Made to sit beside your work.</h2>
+        </div>
+        <p>Every pixel is deliberate: real cel art, gentle motion, and a palette that stays out of the way.</p>
+      </div>
+      <div class="cards">
+        <article class="card">
+          <div class="icon-chip"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M3.5 16.5l4.5-4.5 4 4 3-3 5.5 5.5"/></svg></div>
+          <p class="num">01 — Art</p>
+          <h3>Fourteen HD cel companions</h3>
+          <p>White Tiger, Baby Dragon, Alligator, Baby T-Rex, Corgi, Calico, Black Panther, Snow Leopard, Lion Cub, Red Fox, Arctic Wolf, Giant Panda, Bengal Tiger and Pink Axolotl.</p>
+        </article>
+        <article class="card">
+          <div class="icon-chip"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/></svg></div>
+          <p class="num">02 — Focus</p>
+          <h3>A quiet focus companion</h3>
+          <p>Start a 15, 25 or 45 minute session. Your pet settles nearby, soundscapes stay soft, and a slim pill keeps the timer in view.</p>
+        </article>
+        <article class="card">
+          <div class="icon-chip"><svg viewBox="0 0 24 24"><path d="M12 20.2C6.4 16.4 3 13.2 3 9.3A4.6 4.6 0 0 1 12 6a4.6 4.6 0 0 1 9 3.3c0 3.9-3.4 7.1-9 10.9Z"/></svg></div>
+          <p class="num">03 — Feel</p>
+          <h3>One playful brain each</h3>
+          <p>Each animal has needs, moods, bond levels and a species signature move. Feed them, brush them, or type a command and they answer.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="screens">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">The desktop app</p>
+          <h2>Alabaster by day. Obsidian by night.</h2>
+        </div>
+        <p>The same four calm views, live theme switching, and a museum of HD companions.</p>
+      </div>
+      <div class="shots">
+        <figure class="shot">
+          <img src="hub_light.png" alt="VPet Hub in Alabaster Light with a Corgi on the hero stage" loading="lazy">
+          <figcaption>Hub · Alabaster Light — hero stage, bond bar, companion chat</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="hub_dark.png" alt="VPet Hub in Obsidian Dark with a Corgi on the hero stage" loading="lazy">
+          <figcaption>Hub · Obsidian Dark — the same calm, after sunset</figcaption>
+        </figure>
+        <figure class="shot wide">
+          <img src="pets_gallery.png" alt="The HD companion gallery with fourteen animals" loading="lazy">
+          <figcaption>Pets — fourteen HD Classic Cel companions, filters, search and one-click adopt</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="download" class="tight">
+    <div class="wrap">
+      <div class="download">
+        <div>
+          <p class="eyebrow">Take them home</p>
+          <h2>VPet for Windows.</h2>
+          <p>One executable. Fourteen companions included. Bring your own cel sheet with the built-in importer.</p>
+          <p class="fine">Windows 10 or 11 · 64-bit · about 63 MB · no account needed</p>
+        </div>
+        <div class="actions">
+          <a class="btn btn-primary" href="https://github.com/Alphalite07/Virtual-Pet/releases/latest">Download VPet.exe</a>
+          <a class="btn btn-ghost" href="https://github.com/Alphalite07/Virtual-Pet">View on GitHub</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <a class="brand" href="#top"><img src="logo.png" alt="" width="26" height="26"> VPet</a>
+    <span>Desktop companions, quietly alive.</span>
+    <span class="right">
+      <a href="https://github.com/Alphalite07/Virtual-Pet">GitHub</a>
+      <a href="https://github.com/Alphalite07/Virtual-Pet/releases/latest">Releases</a>
+    </span>
+  </div>
+</footer>
+
+<script>
+(() => {
+  "use strict";
+  const cvs = document.getElementById("stage");
+  const ctx = cvs.getContext("2d");
+  const pickerEl = document.getElementById("picker");
+  const metaEl = document.getElementById("stageMeta");
+  const ballBtn = document.getElementById("ballBtn");
+  const laserBtn = document.getElementById("laserBtn");
+  const sleepBtn = document.getElementById("sleepBtn");
+  const actBtn = document.getElementById("actBtn");
+  const actLabel = document.getElementById("actLabel");
+  const chatForm = document.getElementById("chatForm");
+  const chatInput = document.getElementById("chatInput");
+  const themeBtn = document.getElementById("themeBtn");
+  const themeLabel = document.getElementById("themeLabel");
+
+  let W = 900, H = 380, DPR = 1, floor = 350;
+  let manifest = [];
+  const loaded = new Map();
+  const S = {
+    pets: [], ball: null, laser: false, dot: { x: 600, y: 240 },
+    parts: [], last: 0, theme: "light", reduced: false
+  };
+  window.__vpet = S; // tiny read-only hook for demos and automated checks
+  const IDLE_SEQ = [0, 0, 0, 1, 0, 2, 3, 0];
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  /* ------------------------------------------------------------- assets */
+  function ensureSheet(p) {
+    if (loaded.has(p.id)) return Promise.resolve(loaded.get(p.id));
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => { loaded.set(p.id, img); resolve(img); };
+      img.onerror = () => reject(new Error("image " + p.src));
+      img.src = p.src;
+    });
+  }
+
+  /* --------------------------------------------------------------- theme */
+  function applyTheme(theme) {
+    S.theme = theme;
+    document.documentElement.dataset.theme = theme;
+    themeLabel.textContent = theme === "dark" ? "Light" : "Dark";
+    try { localStorage.setItem("vpet-theme", theme); } catch (e) {}
+  }
+  try {
+    const saved = localStorage.getItem("vpet-theme");
+    if (saved === "dark" || saved === "light") applyTheme(saved);
+    else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) applyTheme("dark");
+  } catch (e) {}
+  themeBtn.addEventListener("click", () => applyTheme(S.theme === "dark" ? "light" : "dark"));
+
+  /* --------------------------------------------------------------- resize */
+  function resize() {
+    const r = cvs.getBoundingClientRect();
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(320, r.width);
+    H = Math.max(240, r.height);
+    cvs.width = Math.round(W * DPR);
+    cvs.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    floor = H - 26;
+    for (const p of S.pets) { p.x = clamp(p.x, 42, W - 42); p.y = Math.min(p.y, floor); }
+  }
+  new ResizeObserver(resize).observe(cvs);
+  window.addEventListener("resize", resize);
+
+  /* --------------------------------------------------------------- pets */
+  function makePet(data, x) {
+    return {
+      data, img: null, x: x == null ? rnd(90, W - 90) : x, y: floor,
+      vx: 0, vy: 0, facing: Math.random() < 0.5 ? 1 : -1,
+      mode: "idle", t: 0, frameT: 0, targetX: null, wait: rnd(0.6, 2.2),
+      actionT: 0, squash: 0, drag: false, dragDX: 0, dragDY: 0,
+      bubble: null, confused: 0, seenBoth: false, glance: 0,
+      scale: rnd(0.94, 1.04)
+    };
+  }
+
+  async function spawn(data) {
+    if (!data) return;
+    const slots = [0.32, 0.52, 0.72];
+    const at = W * slots[Math.min(S.pets.length, slots.length - 1)] + rnd(-14, 14);
+    const p = makePet(data, at);
+    S.pets.push(p);
+    if (S.pets.length > 3) S.pets.shift();
+    try { p.img = await ensureSheet(data); } catch (e) { console.warn(e); }
+    refreshPicker();
+    updateMeta();
+    say(p, "Hi! I'm " + data.name.split(" ")[0] + ".", 3.2);
+    hearts(p, 4);
+  }
+
+  function refreshPicker() {
+    const ids = new Set(S.pets.map((p) => p.data.id));
+    for (const el of pickerEl.children) {
+      el.classList.toggle("on", ids.has(el.dataset.id));
+      el.setAttribute("aria-pressed", ids.has(el.dataset.id) ? "true" : "false");
+    }
+    const active = S.pets[S.pets.length - 1];
+    actLabel.textContent = active ? active.data.action : "Roar";
+  }
+  function updateMeta() {
+    metaEl.textContent = S.pets.length + (S.pets.length === 1 ? " companion" : " companions");
+  }
+
+  function buildPicker() {
+    pickerEl.innerHTML = "";
+    for (const d of manifest) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pick";
+      b.dataset.id = d.id;
+      b.title = d.name + " — click to add or remove";
+      b.setAttribute("aria-pressed", "false");
+      b.innerHTML = '<img alt="" loading="lazy" src="' + d.thumb + '"><span></span>';
+      b.querySelector("span").textContent = d.name;
+      b.addEventListener("click", () => {
+        const i = S.pets.findIndex((p) => p.data.id === d.id);
+        if (i >= 0) {
+          if (S.pets.length > 1) { S.pets.splice(i, 1); refreshPicker(); updateMeta(); }
+        } else {
+          spawn(d);
+        }
+      });
+      pickerEl.appendChild(b);
+    }
+  }
+
+  /* ----------------------------------------------------------- interaction */
+  function stagePoint(ev) {
+    const r = cvs.getBoundingClientRect();
+    return { x: (ev.clientX - r.left) * (W / r.width), y: (ev.clientY - r.top) * (H / r.height) };
+  }
+  function petAt(pt) {
+    for (let i = S.pets.length - 1; i >= 0; i--) {
+      const p = S.pets[i];
+      const h = frameHeight() * 0.92, w = h * 0.78;
+      if (pt.x > p.x - w / 2 && pt.x < p.x + w / 2 && pt.y > p.y - h && pt.y < p.y + 8) return p;
+    }
+    return null;
+  }
+  function frameHeight() {
+    return clamp(H * 0.5, 104, 188);
+  }
+
+  cvs.addEventListener("pointerdown", (ev) => {
+    const pt = stagePoint(ev);
+    const p = petAt(pt);
+    if (!p) return;
+    cvs.setPointerCapture(ev.pointerId);
+    p.drag = true;
+    p.dragDX = p.x - pt.x;
+    p.dragDY = p.y - pt.y;
+    p.mode = "idle";
+    p.bubble = null;
+  });
+  cvs.addEventListener("pointermove", (ev) => {
+    const pt = stagePoint(ev);
+    S.dot.x = clamp(pt.x, 6, W - 6);
+    S.dot.y = clamp(pt.y, 6, H - 6);
+    for (const p of S.pets) {
+      if (!p.drag) continue;
+      p.x = clamp(pt.x + p.dragDX, 36, W - 36);
+      p.y = clamp(pt.y + p.dragDY, 70, floor);
+      p.facing = 1;
+    }
+  });
+  cvs.addEventListener("pointerup", (ev) => {
+    const pt = stagePoint(ev);
+    for (const p of S.pets) {
+      if (!p.drag) continue;
+      p.drag = false;
+      p.vy = 0;
+      if (p.y < floor - 4) { p.vy = 40; dust(p, 7); }
+      pet(p);
+    }
+  });
+  cvs.addEventListener("pointercancel", () => {
+    for (const p of S.pets) { p.drag = false; }
+  });
+  cvs.addEventListener("dblclick", (ev) => {
+    const p = petAt(stagePoint(ev));
+    if (p) signature(p);
+  });
+
+  /* ------------------------------------------------------------- actions */
+  function pet(p) {
+    p.mode = "action";
+    p.actionT = 1.15;
+    p.squash = 1;
+    hearts(p, 7);
+    say(p, pick(["hehe~", "purr…", "That tickles!", "More pets, please."]), 1.8);
+    p.bubble.pet = true;
+    updateMeta();
+  }
+  function signature(p) {
+    p.mode = "action";
+    p.actionT = 1.6;
+    p.squash = 1.12;
+    sparks(p, 10);
+    say(p, p.data.action + "!", 1.8);
+    if (p.data.id === "baby_dragon" || p.data.id === "kitsune_fox") sparks(p, 14, "#FFA45E");
+  }
+  function say(p, text, dur) {
+    p.bubble = { text, t: 0, max: dur || 2.6 };
+  }
+  function hearts(p, n) { addParts(p.x, p.y - frameHeight() * 0.7, n, "heart"); }
+  function dust(p, n) { addParts(p.x, floor - 3, n, "dust"); }
+  function sparks(p, n, color) { addParts(p.x, p.y - frameHeight() * 0.55, n, "spark", color); }
+  function addParts(x, y, n, type, color) {
+    for (let i = 0; i < n; i++) {
+      S.parts.push({
+        x: x + rnd(-18, 18), y: y + rnd(-10, 10),
+        vx: rnd(-26, 26), vy: rnd(-74, -26), life: rnd(0.7, 1.4),
+        max: 1.4, type, color: color || "#4F7D45", size: rnd(3, 6)
+      });
+    }
+  }
+
+  function throwBall() {
+    S.ball = {
+      x: clamp(W * 0.66, 40, W - 40), y: 56, vx: rnd(-140, 140), vy: rnd(-40, 30),
+      r: 11, ang: 0, spin: 0, rest: 0, fade: 0, life: 0, kicked: 0
+    };
+    ballBtn.setAttribute("aria-pressed", "true");
+    for (const p of S.pets) { say(p, pick(["Ball!", "Throw it!", "Ooh — fetch?"]), 1.6); }
+  }
+  function toggleLaser() {
+    S.laser = !S.laser;
+    laserBtn.setAttribute("aria-pressed", S.laser ? "true" : "false");
+    cvs.classList.toggle("laser-on", S.laser);
+    for (const p of S.pets) {
+      if (S.laser) say(p, pick(["Red dot!", "I see it!", "Wait for me!"]), 1.4);
+      p.seenBoth = false;
+    }
+  }
+  function toggleSleep() {
+    const p = activePet();
+    if (!p) return;
+    if (p.mode === "sleep") { p.mode = "idle"; say(p, "Awake!", 1.6); }
+    else { p.mode = "sleep"; say(p, "Good night…", 2.2); }
+    sleepBtn.setAttribute("aria-pressed", p.mode === "sleep" ? "true" : "false");
+  }
+  function activePet() { return S.pets[S.pets.length - 1] || null; }
+
+  ballBtn.addEventListener("click", throwBall);
+  laserBtn.addEventListener("click", toggleLaser);
+  sleepBtn.addEventListener("click", toggleSleep);
+  actBtn.addEventListener("click", () => { const p = activePet(); if (p) signature(p); });
+
+  /* --------------------------------------------------------------- chat */
+  const REPLIES = {
+    hello: ["Hi! So glad you are here.", "Hey hey! Want to play?", "*happy wiggle*"],
+    status: ["I feel cozy. Thanks for asking.", "A little peckish, honestly.", "Happy you are here."],
+    free: ["Tell me more?", "I like sitting with you.", "Try: ball, laser, roar, sleep, how are you?"]
+  };
+  function command(text) {
+    const t = text.toLowerCase().trim();
+    const p = activePet();
+    if (!p) return;
+    if (/(feed|treat|snack|food|hungry|eat)/.test(t)) {
+      p.mode = "action"; p.actionT = 1.8; p.actionFrame = "eat";
+      say(p, "Yum! Thank you.", 2.4); hearts(p, 3);
+    } else if (/(sleep|nap|tired)/.test(t)) {
+      p.mode = "sleep"; say(p, "Good night…", 2.2); sleepBtn.setAttribute("aria-pressed", "true");
+    } else if (/(wake|morning)/.test(t)) {
+      p.mode = "idle"; say(p, "Awake and ready!", 2); sleepBtn.setAttribute("aria-pressed", "false");
+    } else if (/(roar|fire|chomp|trick|spin|dance)/.test(t)) {
+      signature(p);
+    } else if (/(ball|fetch|throw|play)/.test(t)) {
+      throwBall();
+    } else if (/laser/.test(t)) {
+      toggleLaser();
+    } else if (/(focus|work|study)/.test(t)) {
+      p.mode = "action"; p.actionT = 6; p.actionFrame = "focus";
+      say(p, "Focus time. I will sit with you.", 3.2); sparks(p, 6);
+    } else if (/(how are you|status|mood|feel)/.test(t)) {
+      say(p, pick(REPLIES.status), 2.8);
+    } else if (/(hi|hello|hey|good)/.test(t)) {
+      say(p, pick(REPLIES.hello), 2.6); hearts(p, 4);
+    } else if (/(pet|love|cute|nice)/.test(t)) {
+      pet(p);
+    } else {
+      say(p, pick(REPLIES.free), 2.8);
+    }
+  }
+  chatForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const v = chatInput.value.trim();
+    if (!v) return;
+    chatInput.value = "";
+    command(v);
+  });
+  chatInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") { chatInput.blur(); }
+  });
+
+  /* --------------------------------------------------------------- update */
+  function updatePet(p, dt) {
+    p.t += dt;
+    p.frameT += dt;
+    if (p.bubble) {
+      p.bubble.t += dt;
+      if (p.bubble.t > p.bubble.max) p.bubble = null;
+    }
+    if (p.squash > 0) p.squash = Math.max(0, p.squash - dt * 4);
+    if (p.actionT > 0) {
+      p.actionT -= dt;
+      if (p.actionT <= 0 && p.mode === "action") { p.mode = "idle"; p.actionFrame = null; }
+    }
+    if (p.drag) return;
+
+    if (p.y < floor - 0.5) {
+      p.vy += 1500 * dt;
+      p.y += p.vy * dt;
+      if (p.y >= floor) {
+        p.y = floor;
+        if (p.vy > 220) { p.squash = Math.min(1.1, p.vy / 900); dust(p, 6); }
+        p.vy = 0;
+      }
+    }
+
+    const both = !!(S.ball && S.laser);
+    if (!both) p.seenBoth = false;
+    if (both && !p.seenBoth && p.mode !== "sleep") {
+      p.seenBoth = true;
+      p.confused = rnd(1.3, 1.6);
+      p.mode = "confused";
+      p.glance = 0;
+      addParts(p.x, p.y - frameHeight() * 0.8, 3, "q");
+      say(p, pick(["Ball?! Red dot?! Wait…", "???"]), 1.7);
+    }
+    if (p.mode === "confused") {
+      p.confused -= dt;
+      p.glance += dt;
+      const lookAt = Math.floor(p.glance / 0.36) % 2 === 0
+        ? (S.ball ? S.ball.x : p.x) : S.dot.x;
+      p.facing = lookAt >= p.x ? 1 : -1;
+      p.x = clamp(p.x, 66, W - 66);
+      if (p.confused <= 0) {
+        p.mode = S.laser ? "laser" : "idle";
+        p.seenBoth = true;
+        if (S.laser) say(p, "Got it now!", 1.2);
+      }
+      return;
+    }
+    if (p.mode === "sleep") { p.vx = 0; return; }
+    if (p.actionT > 0) { p.vx = 0; return; }
+    if (S.laser) {
+      p.mode = "laser";
+      p.facing = S.dot.x > p.x ? 1 : -1;
+      const dx = S.dot.x - p.x;
+      if (Math.abs(dx) > 10) p.x += Math.sign(dx) * Math.min(Math.abs(dx), (110 + 40 * Math.sin(p.t * 2)) * dt);
+      p.x = clamp(p.x, 66, W - 66);
+      if (Math.random() < dt * 2.2) addParts(p.x + p.facing * 10, p.y - frameHeight() * 0.5, 1, "dust");
+      return;
+    }
+    if (S.ball) {
+      p.mode = "chase";
+      const dx = S.ball.x - p.x;
+      p.facing = dx > 0 ? 1 : -1;
+      if (Math.abs(dx) > 26) {
+        p.x += Math.sign(dx) * Math.min(Math.abs(dx), 150 * dt);
+      } else if (S.ball.kicked < 1.2) {
+        S.ball.kicked += dt;
+        S.ball.vx = -Math.sign(dx || 1) * rnd(120, 230);
+        S.ball.vy = rnd(-260, -180);
+        S.ball.rest = 0;
+        p.squash = 0.45;
+        hearts(p, 3);
+        say(p, pick(["Got it!", "Boing!", "Again!"]), 1.3);
+      }
+      p.x = clamp(p.x, 66, W - 66);
+      return;
+    }
+    // calm wander
+    if (p.mode === "action") { p.vx = 0; return; }
+    if (p.mode !== "walk") {
+      p.mode = "idle";
+      p.wait -= dt;
+      if (p.wait <= 0) {
+        p.mode = "walk";
+        p.targetX = rnd(50, W - 50);
+        p.wait = rnd(2.4, 5.5);
+      }
+    } else {
+      const dx = (p.targetX == null ? p.x : p.targetX) - p.x;
+      if (Math.abs(dx) < 8) { p.mode = "idle"; p.wait = rnd(1.6, 4.2); }
+      else { p.facing = dx > 0 ? 1 : -1; p.x += Math.sign(dx) * 58 * dt; }
+    }
+    p.x = clamp(p.x, 66, W - 66);
+  }
+
+  function stepBall(dt) {
+    const b = S.ball;
+    if (!b) return;
+    b.life += dt;
+    if (b.fade > 0) {
+      b.fade -= dt;
+      if (b.fade <= 0) { S.ball = null; ballBtn.setAttribute("aria-pressed", "false"); }
+      return;
+    }
+    if (b.life > 16) { b.fade = 0.6; return; }
+    b.vy += 1200 * dt;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    b.ang += b.spin * dt;
+    if (b.x < b.r + 8) { b.x = b.r + 8; b.vx = Math.abs(b.vx) * 0.62; }
+    if (b.x > W - b.r - 8) { b.x = W - b.r - 8; b.vx = -Math.abs(b.vx) * 0.62; }
+    if (b.y > floor - b.r) {
+      b.y = floor - b.r;
+      if (b.vy > 60) { b.vy = -b.vy * 0.6; b.vx *= 0.86; b.spin = b.vx * 2.4; }
+      else { b.vy = 0; b.vx *= Math.exp(-2.2 * dt); b.spin = b.vx * 2.4; }
+    }
+    if (b.y <= b.r + 8 && b.vy < 0) { b.y = b.r + 8; b.vy = Math.abs(b.vy) * 0.4; }
+    if (Math.abs(b.vx) < 12 && Math.abs(b.vy) < 20 && b.y > floor - b.r - 2) b.rest += dt;
+    else b.rest = 0;
+    if (b.rest > 2.2) b.fade = 0.6;
+  }
+
+  function stepParts(dt) {
+    for (let i = S.parts.length - 1; i >= 0; i--) {
+      const q = S.parts[i];
+      q.life -= dt;
+      q.x += q.vx * dt;
+      q.y += q.vy * dt;
+      q.vy += (q.type === "dust" ? 90 : -30) * dt;
+      if (q.life <= 0) S.parts.splice(i, 1);
+    }
+  }
+
+  /* ----------------------------------------------------------------- draw */
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+  function frameFor(p) {
+    const st = p.data.states;
+    if (p.mode === "confused") return st.play;
+    if (p.mode === "laser") return st.walk;
+    if (p.mode === "chase") return st.walk;
+    if (p.mode === "walk") return st.walk;
+    if (p.mode === "sleep") return st.sleep;
+    if (p.mode === "action") {
+      const key = p.actionFrame || "happy";
+      return st[key] || st.happy;
+    }
+    return st.idle;
+  }
+  function drawPet(p) {
+    if (!p.img) return;
+    const fh = frameHeight() * p.scale;
+    const fw = fh * (p.data.frameW / p.data.frameH);
+    const spec = frameFor(p);
+    const frame = spec.frames > 1
+      ? (p.mode === "idle" ? IDLE_SEQ[Math.floor(p.frameT * 5) % IDLE_SEQ.length] : Math.floor(p.frameT * 9) % spec.frames)
+      : 0;
+    const sx = (spec.col + frame) * p.data.frameW;
+    const sy = spec.row * p.data.frameH;
+    const sq = 1 + (p.squash > 0 ? Math.sin(p.squash * Math.PI) * 0.08 : 0);
+    // contact shadow
+    ctx.save();
+    ctx.globalAlpha = p.y < floor - 8 ? 0.10 : 0.20;
+    ctx.fillStyle = "#1B1A18";
+    ctx.beginPath();
+    ctx.ellipse(p.x, floor - 2, fw * 0.3 * (p.y < floor - 8 ? 0.7 : 1), Math.max(3, fh * 0.035), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    if (p.facing < 0) ctx.scale(-1, 1);
+    ctx.scale(1 / Math.sqrt(sq), sq);
+    ctx.drawImage(p.img, sx, sy, p.data.frameW, p.data.frameH, -fw / 2, -fh, fw, fh);
+    ctx.restore();
+    if (p.bubble) drawBubble(p, fh);
+  }
+  function drawBubble(p, fh) {
+    const t = p.bubble.t;
+    const a = clamp(Math.min(t * 6, (p.bubble.max - t) * 4), 0, 1);
+    ctx.save();
+    ctx.globalAlpha = a;
+    const pad = 10, lh = 16;
+    ctx.font = '500 12.5px "Segoe UI", system-ui, sans-serif';
+    const tw = ctx.measureText(p.bubble.text).width;
+    const bw = Math.min(W - 24, tw + pad * 2);
+    const bh = 30;
+    const bx = clamp(p.x - bw / 2, 8, W - bw - 8);
+    const by = Math.max(8, p.y - fh - bh - 10);
+    const surface = cssVar("--surface"), line = cssVar("--line-strong"), ink = cssVar("--text");
+    ctx.fillStyle = surface;
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 1;
+    roundRect(bx, by, bw, bh, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(p.x - 5, by + bh - 1);
+    ctx.lineTo(p.x, by + bh + 6);
+    ctx.lineTo(p.x + 5, by + bh - 1);
+    ctx.closePath();
+    ctx.fillStyle = surface;
+    ctx.fill();
+    ctx.fillStyle = ink;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(p.bubble.text, bx + bw / 2, by + bh / 2 + 0.5);
+    ctx.restore();
+  }
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function drawBall() {
+    const b = S.ball;
+    if (!b) return;
+    ctx.save();
+    ctx.globalAlpha = b.fade > 0 ? clamp(b.fade / 0.6, 0, 1) : 1;
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.ang * Math.PI / 180);
+    ctx.beginPath();
+    ctx.arc(0, 0, b.r, 0, Math.PI * 2);
+    ctx.fillStyle = "#E8735A";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,.55)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(0, 0, b.r * 0.62, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-b.r, 0); ctx.lineTo(b.r, 0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -b.r); ctx.lineTo(0, b.r); ctx.stroke();
+    ctx.restore();
+    ctx.save();
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = "#1B1A18";
+    ctx.beginPath();
+    ctx.ellipse(b.x, floor - 1, b.r * 0.9, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  function drawLaser() {
+    if (!S.laser) return;
+    const g = ctx.createRadialGradient(S.dot.x, S.dot.y, 0, S.dot.x, S.dot.y, 22);
+    g.addColorStop(0, "rgba(255,74,58,.85)");
+    g.addColorStop(.35, "rgba(255,40,26,.35)");
+    g.addColorStop(1, "rgba(255,0,0,0)");
+    ctx.save();
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(S.dot.x, S.dot.y, 22, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#FFE9E1";
+    ctx.beginPath(); ctx.arc(S.dot.x, S.dot.y, 2.2, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  function drawParts() {
+    for (const q of S.parts) {
+      const a = clamp(q.life / 0.5, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = a;
+      if (q.type === "heart") {
+        heartPath(q.x, q.y, q.size * 1.4);
+        ctx.fillStyle = "#C4674F";
+        ctx.fill();
+      } else if (q.type === "dust") {
+        ctx.fillStyle = cssVar("--sub");
+        ctx.globalAlpha = a * 0.4;
+        ctx.beginPath(); ctx.arc(q.x, q.y, q.size, 0, Math.PI * 2); ctx.fill();
+      } else if (q.type === "q") {
+        ctx.fillStyle = cssVar("--accent");
+        ctx.font = '700 15px "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = "center";
+        ctx.fillText("?", q.x, q.y);
+      } else {
+        ctx.fillStyle = q.color;
+        ctx.beginPath(); ctx.arc(q.x, q.y, q.size * 0.6, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+  function heartPath(x, y, s) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + s * 0.35);
+    ctx.bezierCurveTo(x - s, y - s * 0.45, x - s * 0.45, y - s, x, y - s * 0.35);
+    ctx.bezierCurveTo(x + s * 0.45, y - s, x + s, y - s * 0.45, x, y + s * 0.35);
+    ctx.closePath();
+  }
+
+  function drawScene() {
+    ctx.clearRect(0, 0, W, H);
+    const a = cssVar("--stage-a"), c = cssVar("--stage-b"), ink = cssVar("--stage-ink");
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, a);
+    g.addColorStop(1, c);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    // faint horizon and floor
+    ctx.save();
+    ctx.globalAlpha = S.theme === "dark" ? 0.5 : 0.7;
+    ctx.strokeStyle = cssVar("--line-strong");
+    ctx.beginPath();
+    ctx.moveTo(18, floor + 0.5);
+    ctx.lineTo(W - 18, floor + 0.5);
+    ctx.stroke();
+    ctx.restore();
+    if (S.theme === "dark") {
+      const moonX = W - 64, moonY = 52;
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = ink;
+      ctx.beginPath(); ctx.arc(moonX, moonY, 17, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.arc(moonX + 8, moonY - 5, 16, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      ctx.save();
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = ink;
+      for (let i = 0; i < 14; i++) {
+        const sx = (i * 137.5) % W, sy = 18 + (i * 53) % (H * 0.45);
+        ctx.beginPath(); ctx.arc(sx, sy, i % 3 === 0 ? 1.2 : 0.8, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+    drawBall();
+    drawLaser();
+    for (const p of S.pets) drawPet(p);
+    drawParts();
+  }
+
+  /* ----------------------------------------------------------------- loop */
+  function frame(ts) {
+    if (!S.last) S.last = ts;
+    const dt = Math.min(0.05, (ts - S.last) / 1000);
+    S.last = ts;
+    for (const p of S.pets) updatePet(p, dt);
+    stepBall(dt);
+    stepParts(dt);
+    drawScene();
+    requestAnimationFrame(frame);
+  }
+
+  /* ----------------------------------------------------------------- boot */
+  async function boot() {
+    resize();
+    try {
+      const res = await fetch("web_pets/pets.json", { cache: "no-cache" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      manifest = await res.json();
+    } catch (e) {
+      metaEl.textContent = "Serve this folder over HTTP to load the pets";
+      pickerEl.innerHTML = '<p class="muted" style="font-size:13px;padding:8px 2px">The sandbox needs a local web server (for example <code>python -m http.server</code> in docs/).</p>';
+      requestAnimationFrame(frame);
+      return;
+    }
+    buildPicker();
+    const first = manifest.find((m) => m.id === "corgi") || manifest[0];
+    await spawn(first);
+    requestAnimationFrame(frame);
+  }
+  boot();
+})();
+</script>
+</body>
+</html>
