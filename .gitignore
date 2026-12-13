@@ -7,3 +7,4 @@ build/
 dist/
 pets.json
 *.corrupt-*.bak
+asset/raw_sheets/

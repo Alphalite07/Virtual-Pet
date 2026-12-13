@@ -108,7 +108,7 @@ try:
             self._drag_off = None
             card = QFrame(self); card.setObjectName("focusPillCard")
             lay = QVBoxLayout(card); lay.setContentsMargins(14, 10, 14, 10); lay.setSpacing(2)
-            self.mode_label = QLabel("🍅 Focus")
+            self.mode_label = QLabel("Focus")
             self.time_label = QLabel("25:00")
             self.time_label.setFont(QFont("Segoe UI", 20, QFont.Weight.Bold))
             lay.addWidget(self.mode_label); lay.addWidget(self.time_label)
@@ -126,9 +126,35 @@ try:
             row.addWidget(self.pause_btn); row.addWidget(self.stop_btn)
             lay.addLayout(row)
             outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0); outer.addWidget(card)
-            self.setStyleSheet(
-                "QFrame#focusPillCard { border-radius: 16px; }"
-                "QLabel { background: transparent; }")
+            self._card = card
+            self._dark = False
+            self.mode_label.setObjectName("micro")
+            self.time_label.setStyleSheet("background: transparent;")
+            self._apply_theme(False)
+
+        def _apply_theme(self, dark):
+            from .theme import colors
+            c = colors(bool(dark))
+            self._dark = bool(dark)
+            self._card.setStyleSheet(
+                f"QFrame#focusPillCard {{ background: {c['card']};"
+                f" border: 1px solid {c['hairline']}; border-radius: 16px; }}"
+                f"QLabel {{ background: transparent; color: {c['text']}; }}"
+                f"QPushButton {{ background: transparent; color: {c['text']};"
+                f" border: 1px solid {c['hairline']}; border-radius: 8px;"
+                f" padding: 4px 10px; }}"
+                f"QPushButton:hover {{ background: {c['button_hover']}; }}")
+            for btn, name in ((self.pause_btn, "pause"), (self.stop_btn, "stop")):
+                try:
+                    from .icons import set_button_icon as _sbi
+                    _sbi(btn, name, 14, c["sub"])
+                except Exception:
+                    pass
+            self.mode_label.setStyleSheet(
+                f"background: transparent; color: {c['sub']}; font-size: 11px;")
+
+        def theme_changed(self, dark):
+            self._apply_theme(dark)
 
         def set_display(self, mode_text, time_text, paused):
             self.mode_label.setText(mode_text)

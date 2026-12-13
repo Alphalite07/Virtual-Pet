@@ -17,10 +17,10 @@ MAX_LEVEL = 5
 
 # trick key -> (label, required level, emoji)
 TRICKS = {
-    "roll_over": ("Roll over", 2, "🔄"),
-    "backflip": ("Backflip", 3, "🤸"),
-    "zoomies": ("Zoomies", 4, "💨"),
-    "gift_bring": ("Bring you a gift", 5, "🎁"),
+    "roll_over": ("Roll over", 2, ""),
+    "backflip": ("Backflip", 3, ""),
+    "zoomies": ("Zoomies", 4, ""),
+    "gift_bring": ("Bring you a gift", 5, ""),
 }
 # bonus accessory key -> (label, required level)
 BONUS_ACCESSORIES = {
@@ -116,7 +116,7 @@ class BondProgress:
             pt, pa = unlocked_at(before)
             unlocks = [TRICKS[k][0] for k in sorted(bt - pt)] + \
                       [BONUS_ACCESSORIES[k][0] for k in sorted(ba - pa)]
-            self.add_milestone(f"Reached Bond Level {after}!", "⭐", now)
+            self.add_milestone(f"Reached Bond Level {after}!", "", now)
         return amount, after > before, unlocks
 
     # ------------------------------------------------------------ journal data
@@ -133,7 +133,7 @@ class BondProgress:
         if not pet_id or pet_id in self.friends:
             return False
         self.friends.append(pet_id)
-        self.add_milestone(f"Became friends with {pet_name}!", "🐾", now,
+        self.add_milestone(f"Became friends with {pet_name}!", "", now,
                            dedupe_prefix=f"Became friends with {pet_name}")
         return True
 
@@ -143,7 +143,7 @@ class BondProgress:
         self.keepsakes = self.keepsakes[-50:]
         self.counters["gifts"] = self.counters.get("gifts", 0) + 1
         if self.counters["gifts"] == 1:
-            self.add_milestone(f"Received a first gift: {name}", "🎁", now)
+            self.add_milestone(f"Received a first gift: {name}", "", now)
 
     def to_dict(self):
         return {"xp": self.xp, "milestones": list(self.milestones),
@@ -212,7 +212,7 @@ def build_journal_dialog(snapshot, parent=None):
     bond = BondProgress(snapshot.get("bond"))
     lvl, into, need = xp_progress(bond.xp)
     dlg = QDialog(parent)
-    dlg.setWindowTitle(f"📖 {snapshot.get('name', 'Pet')} — Pet Journal")
+    dlg.setWindowTitle(f" {snapshot.get('name', 'Pet')} — Pet Journal")
     dlg.setMinimumSize(560, 560)
     root = QVBoxLayout(dlg); root.setContentsMargins(16, 16, 16, 16); root.setSpacing(12)
 
@@ -223,7 +223,7 @@ def build_journal_dialog(snapshot, parent=None):
         portrait.setPixmap(pm.scaled(120, 100, Qt.AspectRatioMode.KeepAspectRatio,
                                      Qt.TransformationMode.SmoothTransformation))
     else:
-        portrait.setText("🐾"); portrait.setStyleSheet("font-size:48px")
+        portrait.setText(""); portrait.setStyleSheet("font-size:48px")
     head.addWidget(portrait)
     info = QVBoxLayout()
     title = QLabel(f"<big><b>{snapshot.get('name', 'Pet')}</b></big> · {snapshot.get('breed_name', '')}")
@@ -238,32 +238,32 @@ def build_journal_dialog(snapshot, parent=None):
     stats = snapshot.get("stats", {})
     if stats:
         info.addWidget(QLabel(
-            f"🍗 {stats.get('hunger', 0):.0f} · 💧 {stats.get('thirst', 0):.0f} · "
-            f"♥ {stats.get('happiness', 0):.0f} · ⚡ {stats.get('energy', 0):.0f} · "
-            f"✨ {stats.get('cleanliness', 0):.0f}"))
+            f" {stats.get('hunger', 0):.0f} ·  {stats.get('thirst', 0):.0f} · "
+            f" {stats.get('happiness', 0):.0f} ·  {stats.get('energy', 0):.0f} · "
+            f" {stats.get('cleanliness', 0):.0f}"))
     head.addLayout(info)
     root.addLayout(head)
 
     tricks, accessories = bond.unlocked_tricks(), bond.unlocked_accessories()
     trick_lines = [f"{TRICKS[k][2]} {TRICKS[k][0]}" if k in tricks else
-                   f"🔒 {TRICKS[k][0]} (Bond Lv {TRICKS[k][1]})" for k in TRICKS]
+                   f" {TRICKS[k][0]} (Bond Lv {TRICKS[k][1]})" for k in TRICKS]
     acc_lines = [BONUS_ACCESSORIES[k][0] if k in accessories else
-                 f"🔒 {BONUS_ACCESSORIES[k][0]} (Bond Lv {BONUS_ACCESSORIES[k][1]})"
+                 f" {BONUS_ACCESSORIES[k][0]} (Bond Lv {BONUS_ACCESSORIES[k][1]})"
                  for k in BONUS_ACCESSORIES]
-    root.addWidget(QLabel("<b>✨ Tricks</b>"))
+    root.addWidget(QLabel("<b> Tricks</b>"))
     root.addWidget(QLabel(" · ".join(trick_lines)))
-    root.addWidget(QLabel("<b>🎀 Bonus accessories</b>"))
+    root.addWidget(QLabel("<b> Bonus accessories</b>"))
     root.addWidget(QLabel(" · ".join(acc_lines)))
     if bond.keepsakes:
-        root.addWidget(QLabel("<b>🎁 Keepsakes</b>"))
+        root.addWidget(QLabel("<b> Keepsakes</b>"))
         root.addWidget(QLabel(" · ".join(k["name"] for k in bond.keepsakes[-12:])))
     c = bond.counters
     root.addWidget(QLabel(
-        f"<b>📊 Lifetime</b> — pets {c.get('pet', 0)} · meals {c.get('feed', 0)} · "
+        f"<b> Lifetime</b> — pets {c.get('pet', 0)} · meals {c.get('feed', 0)} · "
         f"play {c.get('play', 0)} · grooms {c.get('groom', 0) + c.get('bathe', 0)} · "
         f"perches {c.get('perch', 0)} · focus sessions {c.get('focus', 0)} · friends {len(bond.friends)}"))
 
-    root.addWidget(QLabel("<b>🗓 Milestones</b>"))
+    root.addWidget(QLabel("<b> Milestones</b>"))
     lst = QListWidget()
     for m in reversed(bond.milestones):
         when = datetime.fromtimestamp(m["t"]).strftime("%Y-%m-%d %H:%M") if m["t"] else "—"

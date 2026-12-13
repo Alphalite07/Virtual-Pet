@@ -112,16 +112,16 @@ try:
 
         def contextMenuEvent(self, e):
             m = QMenu(self)
-            act_lock = m.addAction("🔒 Locked" if self.locked else "🔓 Lock position")
+            act_lock = m.addAction(" Locked" if self.locked else " Lock position")
             act_lock.setCheckable(True); act_lock.setChecked(self.locked)
             act_lock.triggered.connect(lambda on: self._set_locked(on))
-            act_ct = m.addAction("👆 Click-through")
+            act_ct = m.addAction(" Click-through")
             act_ct.setCheckable(True); act_ct.setChecked(self.click_through)
             act_ct.triggered.connect(lambda on: self._set_click_through(on))
-            act_color = m.addAction("🎨 Next color")
+            act_color = m.addAction(" Next color")
             act_color.triggered.connect(self._cycle_color)
             m.addSeparator()
-            m.addAction("📦 Pack away (remove)", self._pack_away)
+            m.addAction(" Pack away (remove)", self._pack_away)
             m.exec(e.globalPos())
 
         def _set_locked(self, on):
@@ -189,7 +189,7 @@ try:
                 p.drawRect(int(w * 0.52), int(h - 52), 5, 9)              # yarn stick
             else:  # post
                 p.setBrush(QBrush(main))
-                p.drawRoundedRect(w / 2 - 9, 12, 18, h - 26, 8, 8)        # post
+                p.drawRoundedRect(int(w / 2 - 9), 12, 18, h - 26, 8, 8)        # post
                 p.setBrush(QBrush(dark))
                 for yy in range(18, int(h - 20), 12):
                     p.drawRect(int(w / 2 - 9), yy, 18, 3)                 # rope wraps
@@ -200,7 +200,7 @@ try:
             if self.locked:
                 p.setPen(QColor(90, 80, 70, 180))
                 p.setFont(p.font())
-                p.drawText(QPointF(4, 14), "🔒")
+                p.drawText(QPointF(4, 14), "")
             p.end()
 except Exception:  # pragma: no cover
     import logging as _lg

@@ -29,8 +29,10 @@ def main(argv=None):
     ap.add_argument("sources", nargs="*", help="sheet files/folders (default: asset/raw_sheets/)")
     ap.add_argument("--dest", default=str(ROOT / "asset" / "packs"),
                     help="packs output directory (default: asset/packs)")
-    ap.add_argument("--mode", choices=["grid", "islands"], default=None,
-                    help="grid slice or auto island detection (default: islands unless rows/cols given)")
+    ap.add_argument("--mode", choices=["preset43", "grid", "islands"], default=None,
+                    help="preset43 = Classic 4x3 Cel preset (default), or grid/islands slicing")
+    ap.add_argument("--breed-id", default=None,
+                    help="link pack to a breed_id (voice/traits/signature actions)")
     ap.add_argument("--rows", type=int, default=None)
     ap.add_argument("--cols", type=int, default=None)
     ap.add_argument("--tolerance", type=int, default=28,
@@ -52,7 +54,7 @@ def main(argv=None):
         if not sources:
             print(f"no sources given and {raw_dir} has no files to convert")
             return 2
-    mode = args.mode or ("grid" if (args.rows or args.cols) else "islands")
+    mode = args.mode or ("grid" if (args.rows or args.cols) else "preset43")
     rows, cols = args.rows or 1, args.cols or 1
     failed = 0
     for src in sources:
@@ -60,7 +62,8 @@ def main(argv=None):
             pack = cel_importer.build_pack(
                 src, args.dest, name=args.name if len(sources) == 1 else None,
                 mode=mode, rows=rows, cols=cols, tolerance=args.tolerance,
-                bg_mode=args.bg, pixel_art=args.pixel_art, fps=args.fps)
+                bg_mode=args.bg, pixel_art=args.pixel_art, fps=args.fps,
+                breed_id=args.breed_id)
             states = ", ".join(f"{s}×{spec['frames']}" for s, spec in pack.states.items())
             print(f"OK  {pack.id} ({pack.name})  {pack.frame_w}x{pack.frame_h}  [{states}]")
         except Exception as e:

@@ -1,24 +1,36 @@
-"""Floating pet mini-HUD: name/mood/bond pill, 2x2 stat bars, and a
-one-click action pill bar.  Appears on hover (250 ms) or pet click,
-anchored above the pet with screen-edge flipping; never takes keyboard
-focus (mouse-only, WindowDoesNotAcceptFocus)."""
+"""Floating pet mini-HUD: a slim frosted capsule with icon actions.
+
+Appears on hover (250 ms) or pet click, anchored above the pet with
+screen-edge flipping; never takes keyboard focus (mouse-only,
+WindowDoesNotAcceptFocus).  Custom-painted so it re-themes live and never
+shows a grey QLabel strip.
+"""
 from __future__ import annotations
 import logging, time
 
 logger = logging.getLogger(__name__)
 
 try:
-    from PyQt6.QtCore import Qt, QTimer
-    from PyQt6.QtGui import QBrush, QColor, QPainter
-    from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+    from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
+    from PyQt6.QtGui import QBrush, QColor, QFont, QPainter, QPen
+    from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
+                                 QVBoxLayout, QWidget)
     from .bubbles import bubble_position
-    from .icons import set_button_icon
-    from .theme import LIGHT as _L, DARK as _D
+    from .icons import icon_pixmap, set_button_icon
+    from .theme import colors
+
+    _MOOD_COLORS = {
+        "happy": "#6FA563", "content": "#6FA563", "settled": "#8A8D93",
+        "sleepy": "#8A8D93", "hungry": "#C08A3E", "tired": "#8A8D93",
+        "petted": "#C4674F", "playful": "#4F7D45",
+    }
 
     class StatBar(QWidget):
-        def __init__(self, color="#6DA34D"):
+        """Kept for API compatibility (used by the stat readouts)."""
+
+        def __init__(self, color="#4F7D45"):
             super().__init__()
-            self.setFixedHeight(8)
+            self.setFixedHeight(4)
             self.value = 50.0
             self.color = QColor(color)
 
@@ -31,21 +43,40 @@ try:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             w, h = self.width(), self.height()
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QBrush(QColor(self.color.red(), self.color.green(), self.color.blue(), 45)))
-            p.drawRoundedRect(0, 0, w, h, 4, 4)
+            p.setBrush(QBrush(QColor(self.color.red(), self.color.green(),
+                                     self.color.blue(), 45)))
+            p.drawRoundedRect(0, 0, w, h, 2, 2)
             fw = int(w * self.value / 100.0)
-            if fw >= 6:
+            if fw >= 4:
                 p.setBrush(QBrush(self.color))
-                p.drawRoundedRect(0, 0, fw, h, 4, 4)
+                p.drawRoundedRect(0, 0, fw, h, 2, 2)
+            p.end()
+
+    class MoodDot(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.setFixedSize(8, 8)
+            self.color = QColor(_MOOD_COLORS["content"])
+
+        def set_mood(self, mood):
+            key = str(mood or "").strip().lower()
+            self.color = QColor(_MOOD_COLORS.get(key, "#8A8D93"))
+            self.update()
+
+        def paintEvent(self, _):
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(self.color)
+            p.drawEllipse(QRectF(0.0, 0.0, float(self.width()), float(self.height())))
             p.end()
 
     class PetHUD(QWidget):
-        ACTIONS = [("feed", "Feed"), ("play", "Play"), ("laser", "Laser"),
-                   ("tricks", "Tricks"), ("talk", "Talk"), ("gif", "GIF"),
-                   ("journal", "Journal"), ("customize", "Edit")]
+        # key, tooltip, icon
+        ACTIONS = [("feed", "Feed", "bowl"), ("play", "Play", "ball"),
+                   ("laser", "Laser", "laser"), ("hub", "Open Hub", "home")]
         ACTION_ICONS = {"feed": "bowl", "play": "ball", "laser": "laser",
-                        "tricks": "sparkles", "talk": "chat", "gif": "video",
-                        "journal": "book", "customize": "pencil"}
+                        "hub": "home"}
 
         def __init__(self):
             super().__init__(None, Qt.WindowType.FramelessWindowHint
@@ -60,100 +91,135 @@ try:
             self.on_action = None   # callable(action_key)
             self._fade_t0 = 0.0
             self._fade_dir = 1
+            self._dark = False
+            self._laser_on = False
             self._timer = QTimer(self)
             self._timer.timeout.connect(self._fade_tick)
             self._timer.setInterval(33)
 
-            card = QFrame(self); card.setObjectName("hudCard")
-            outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0); outer.addWidget(card)
-            lay = QVBoxLayout(card); lay.setContentsMargins(14, 10, 14, 12); lay.setSpacing(8)
+            outer = QVBoxLayout(self)
+            outer.setContentsMargins(14, 10, 14, 12)
+            self._card = QFrame(self)
+            self._card.setObjectName("hudCard")
+            lay = QHBoxLayout(self._card)
+            lay.setContentsMargins(12, 8, 10, 8); lay.setSpacing(9)
 
-            head = QHBoxLayout()
+            self._mood_dot = MoodDot()
+            lay.addWidget(self._mood_dot)
             self.name_label = QLabel("Pet")
-            self.name_label.setObjectName("h2")
-            self.mood_label = QLabel("😊")
-            self.mood_label.setObjectName("badge")
-            self.bond_label = QLabel("Bond Lv 1")
-            self.bond_label.setObjectName("badge")
-            head.addWidget(self.name_label); head.addWidget(self.mood_label)
-            head.addStretch(1); head.addWidget(self.bond_label)
-            lay.addLayout(head)
-
-            self.bars = {}
-            grid = QHBoxLayout(); grid.setSpacing(14)
-            for col, keys in enumerate((("hunger", "energy"), ("happiness", "affection"))):
-                cell = QVBoxLayout(); cell.setSpacing(4)
-                for key in keys:
-                    lbl = QLabel({"hunger": "🍗 Hunger", "energy": "⚡ Energy",
-                                  "happiness": "♥ Happy", "affection": "💗 Affection"}[key])
-                    lbl.setObjectName("hint")
-                    bar = StatBar("#E8A33D" if key == "hunger" else "#6DA34D")
-                    cell.addWidget(lbl); cell.addWidget(bar)
-                    self.bars[key] = bar
-                grid.addLayout(cell)
-            lay.addLayout(grid)
-
+            f = QFont("Segoe UI", 10)
+            f.setWeight(QFont.Weight.DemiBold)
+            self.name_label.setFont(f)
+            self.mood_label = QLabel("Content")
+            self.mood_label.setObjectName("micro")
+            self.bond_label = QLabel("Lv 1")
+            self.bond_label.setObjectName("micro")
+            names = QVBoxLayout(); names.setSpacing(0)
+            names.addWidget(self.name_label)
             row = QHBoxLayout(); row.setSpacing(6)
-            self._action_row = row
-            self.action_buttons = {}
-            for key, label in self.ACTIONS:
-                b = QPushButton(label)
-                b.setObjectName("pillBtn")
-                b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-                b.clicked.connect(lambda _=False, k=key: self.on_action(k) if self.on_action else None)
-                row.addWidget(b)
-                self.action_buttons[key] = b
-            lay.addLayout(row)
-            self._apply_card_style(False)
+            row.addWidget(self.mood_label); row.addWidget(self.bond_label)
+            names.addLayout(row)
+            lay.addLayout(names)
+            lay.addSpacing(4)
 
-        def _apply_card_style(self, dark):
-            if getattr(self, "_style_dark", None) is bool(dark):
-                return  # refresh() runs per-tick; don't churn stylesheets
-            self._style_dark = bool(dark)
-            c = _D if dark else _L
-            _rgb = QColor(c["card"])
-            _glass = f"rgba({_rgb.red()},{_rgb.green()},{_rgb.blue()},238)"
-            for _k, _ic in self.ACTION_ICONS.items():
-                if _k in self.action_buttons:
-                    set_button_icon(self.action_buttons[_k], _ic, 15, c["text"])
-            self.setStyleSheet(
-                f"QFrame#hudCard {{ background: {_glass}; border: 1px solid {c['border']};"
-                f" border-radius: 16px; }}"
-                f"QLabel#badge {{ background: {c['button']}; border: 1px solid {c['border']};"
-                f" border-radius: 9px; padding: 2px 8px; font-size: 11px; font-weight: 600; }}"
-                f"QPushButton#pillBtn {{ background: {c['button']}; border: 1px solid {c['border']};"
-                f" border-radius: 12px; padding: 5px 9px; font-size: 11px; }}"
-                f"QPushButton#pillBtn:hover {{ background: {c['button_hover']}; }}")
+            self._action_row = QHBoxLayout(); self._action_row.setSpacing(4)
+            self.action_buttons = {}
+            for key, tip, icon_name in self.ACTIONS:
+                b = QPushButton()
+                b.setObjectName("titleBtn")
+                b.setFixedSize(28, 28)
+                b.setToolTip(tip)
+                b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                b.clicked.connect(lambda _=False, k=key: self._fire(k))
+                lay.addWidget(b)
+                self.action_buttons[key] = b
+                self.action_buttons[key].setProperty("iconName", icon_name)
+            lay.addSpacing(2)
+
+            # hidden stat readouts keep the public API stable
+            self.bars = {}
+            for key in ("hunger", "energy", "happiness", "affection"):
+                bar = StatBar()
+                bar.setParent(self)
+                bar.hide()
+                self.bars[key] = bar
+
+            self._signature_btn = None
+            outer.addWidget(self._card)
+            self.setLayout(outer)
+            self._apply_theme(False)
+
+        def _fire(self, key):
+            if self.on_action is not None:
+                self.on_action(key)
+
+        def _apply_theme(self, dark):
+            self._dark = bool(dark)
+            c = colors(self._dark)
+            for key, btn in self.action_buttons.items():
+                icon = self.ACTION_ICONS.get(key, "paw")
+                color = c["text"]
+                if key == "laser" and self._laser_on:
+                    color = c["accent"]
+                try:
+                    set_button_icon(btn, icon, 15, color)
+                except Exception:
+                    pass
+            if self._signature_btn is not None:
+                try:
+                    set_button_icon(self._signature_btn, "sparkles", 15, c["accent"])
+                except Exception:
+                    pass
+            self.name_label.setStyleSheet(f"background: transparent; color: {c['text']};")
+            self.mood_label.setStyleSheet(f"background: transparent; color: {c['sub']};"
+                                          f" font-size: 10px;")
+            self.bond_label.setStyleSheet(f"background: transparent; color: {c['sub']};"
+                                          f" font-size: 10px;")
+            self._card.setStyleSheet(
+                f"QFrame#hudCard {{ background: {c['card']}; border: 1px solid {c['hairline']};"
+                f" border-radius: 14px; }}"
+                f"QPushButton {{ background: transparent; border: none; border-radius: 7px; }}"
+                f"QPushButton:hover {{ background: {c['button_hover']}; }}")
+            self.update()
+
+        def theme_changed(self, dark):
+            self._apply_theme(dark)
 
         def set_signature_action(self, label, icon_name="sparkles"):
             """Species signature move button (Roar, Chomp, Swim Spin…)."""
-            if getattr(self, "_signature_btn", None) is not None:
+            if self._signature_btn is not None:
                 self._signature_btn.deleteLater()
-            b = QPushButton(label)
-            b.setObjectName("pillBtn")
+            b = QPushButton()
+            b.setObjectName("titleBtn")
+            b.setFixedSize(28, 28)
+            b.setToolTip(label)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            try:
-                from .icons import set_button_icon as _sbi
-                _sbi(b, icon_name, 15, "#6DA34D")
-            except Exception:
-                pass
-            b.clicked.connect(lambda _=False: self.on_action("signature") if self.on_action else None)
-            self._action_row.insertWidget(self._action_row.count(), b)
+            b.clicked.connect(lambda _=False: self._fire("signature"))
+            self._action_row_count = self._action_row.count()
+            self._card.layout().insertWidget(self._card.layout().count() - 2, b)
             self._signature_btn = b
+            self._apply_theme(self._dark)
             return b
 
         # ---------------------------------------------------------- data/visibility
-        def refresh(self, name, mood_emoji, bond_level, stats, dark=False, laser_on=False):
+        def refresh(self, name, mood, bond_level, stats, dark=False, laser_on=False):
             self.name_label.setText(name)
-            self.mood_label.setText(mood_emoji)
-            self.bond_label.setText(f"Bond Lv {bond_level}")
+            self.mood_label.setText(str(mood).capitalize())
+            self._mood_dot.set_mood(mood)
+            self.bond_label.setText(f"· Bond Lv {bond_level}")
             for key, bar in self.bars.items():
                 bar.set_value(stats.get(key, 50))
-            self._apply_card_style(dark)
-            self.action_buttons["laser"].setText("Laser ON" if laser_on else "Laser")
-            self.action_buttons["laser"].setChecked(False)
+            was_laser = self._laser_on
+            self._laser_on = bool(laser_on)
+            if self._dark is not bool(dark) or was_laser != self._laser_on:
+                self._apply_theme(dark)
+            elif self._laser_on:
+                self.action_buttons["laser"].setToolTip("Laser ON — click to stop")
+            else:
+                self.action_buttons["laser"].setToolTip("Laser pointer")
 
         def place_above(self, pet_rect, bounds):
+            self.adjustSize()
             x, y, _tx, _below = bubble_position(self.width(), self.height(), pet_rect, bounds)
             self.move(int(x), int(y))
 

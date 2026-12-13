@@ -219,14 +219,15 @@ class ItemWindow(QWidget):
         # shadow
         p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(QColor(0, 0, 0, 46)))
         p.drawEllipse(QPointF(32, 56), 20, 6)
-        p.setFont(QFont("Segoe UI Emoji", 30))
         p.setPen(QColor("#26221e"))
         p.save(); p.translate(32, 32); p.rotate(self.body.angle)
-        if self.kind == "water":
-            p.setFont(QFont("Segoe UI", 26)); p.drawText(QRectF(-28, -16, 56, 36),
-                                                         Qt.AlignmentFlag.AlignCenter, "🥣")
-        else:
-            p.drawText(QRectF(-28, -20, 56, 38), Qt.AlignmentFlag.AlignCenter, self.icon)
+        name = "drop" if self.kind == "water" else (self.icon or "ball")
+        try:
+            from .icons import icon_pixmap
+            glyph = icon_pixmap(name, 34, "#4F7D45")
+            p.drawPixmap(-17, -22, glyph)
+        except Exception:
+            pass
         p.restore()
         p.setFont(QFont("Segoe UI", 8)); p.setPen(QColor(80, 70, 60, 200))
         p.drawText(QRectF(0, 52, 64, 12), Qt.AlignmentFlag.AlignCenter, self.name)
@@ -275,7 +276,7 @@ class PetWindow(QWidget):
         self.name = record.get("name") or self.breed["name"]
         self.bond = BondProgress(record.get("bond"))
         if not self.bond.milestones:
-            self.bond.add_milestone(f"Adopted {self.name}!", "🏠")
+            self.bond.add_milestone(f"Adopted {self.name}!", "")
         self._social_mode = None
         self._last_social = 0.0
         self._bed_target = None
@@ -324,7 +325,13 @@ class PetWindow(QWidget):
     # ------------------------------------------------------------ geometry
     def _resize(self):
         fam = FAMILIES[self.breed["family"]]
-        base = 168 * self.breed.get("scale", 1.0) * self.cfg.get("scale_mul", 1.0)
+        if self.cfg.get("sprite_pack") not in (None, "", "none"):
+            # HD cel art earns a bigger stage: ~150-185px tall at scale 1.0
+            # so hand-inked detail stays crisp on 1080p/1440p desktops
+            # (floored so small breeds like corgi still get the full stage)
+            base = max(248 * self.breed.get("scale", 1.0), 218.0) * self.cfg.get("scale_mul", 1.0)
+        else:
+            base = 168 * self.breed.get("scale", 1.0) * self.cfg.get("scale_mul", 1.0)
         base *= (1.25 if fam["body"] == "bird" else 1.0)
         base = max(54, min(base, 330))
         self.setFixedSize(int(base), int(base * CANVAS_H / CANVAS_W))
@@ -391,7 +398,7 @@ class PetWindow(QWidget):
         if up:
             self.hearts(6)
             self.particles.confetti(16)
-            self.say(f"⭐ Bond Lv {self.bond.level}! " +
+            self.say(f" Bond Lv {self.bond.level}! " +
                      ("Unlocked: " + ", ".join(unlocks) if unlocks else ""), 2.6)
             self.play_sound("excited")
             if self.manager is not None and getattr(self.manager, "audio", None) is not None:
@@ -404,12 +411,12 @@ class PetWindow(QWidget):
     def perform_trick(self, key):
         if not self.bond.trick_unlocked(key):
             req = TRICKS[key][1]
-            self.say(f"🔒 {TRICKS[key][0]} needs Bond Lv {req}", 1.8)
+            self.say(f" {TRICKS[key][0]} needs Bond Lv {req}", 1.8)
             return False
         self.brain.set_state(self._TRICK_STATES[key])
         self._bond_gain("trick")
         if key == "gift_bring":
-            self.say("🎁 I brought you something!", 2.0)
+            self.say(" I brought you something!", 2.0)
         self.play_sound("excited")
         return True
 
@@ -470,13 +477,18 @@ class PetWindow(QWidget):
         return self._hud
 
     def _mood_emoji(self):
+        """Mood key for the HUD (rendered as a quiet status dot, no emoji)."""
         s = self.brain.stats
         st = self.brain.state
-        if st == "sleep" or s["sleepiness"] > 75: return "😴"
-        if s["hunger"] < 25: return "🍗"
-        if s["happiness"] > 75: return "😸"
-        if s["energy"] < 20: return "🥱"
-        return "😊"
+        if st in ("sleep", "perch_sleep") or s["sleepiness"] > 75:
+            return "sleepy"
+        if s["hunger"] < 25:
+            return "hungry"
+        if s["happiness"] > 75:
+            return "happy"
+        if s["energy"] < 20:
+            return "tired"
+        return "content"
 
     def _show_hud(self):
         hud = self._ensure_hud()
@@ -499,7 +511,10 @@ class PetWindow(QWidget):
 
     def _hud_action(self, key):
         fam = FAMILIES[self.breed["family"]]
-        if key == "feed":
+        if key == "hub":
+            if self.manager is not None and hasattr(self.manager, "open_hub"):
+                self.manager.open_hub(self)
+        elif key == "feed":
             self._feed(fam["foods"][0], "food")
         elif key == "play":
             self._throw_toy(fam["toys"][0])
@@ -511,12 +526,12 @@ class PetWindow(QWidget):
             if unlocked:
                 self.perform_trick(self.rng.choice(unlocked))
             else:
-                self.say("🔒 tricks unlock as our bond grows!", 2.0)
+                self.say(" tricks unlock as our bond grows!", 2.0)
         elif key == "talk":
             if self.manager is not None and hasattr(self.manager, "open_hub"):
                 self.manager.open_hub(self, focus_chat=True)
             else:
-                self.say(f"{FAMILIES[self.breed['family']]['sound']} ♥", 1.6)
+                self.say(f"{FAMILIES[self.breed['family']]['sound']} ", 1.6)
         elif key == "journal":
             self.open_journal()
         elif key == "signature":
@@ -630,7 +645,7 @@ class PetWindow(QWidget):
             self.brain.set_state("picked", short=True)
             self.sweat(2)
             self.particles.pop("!")
-            self.say("😮!", 1.2)
+            self.say("!", 1.2)
             self.play_sound("excited")
 
     def on_laser_gone(self):
@@ -747,9 +762,9 @@ class PetWindow(QWidget):
                 _bubble_busy = self._bubble is not None and self._bubble.active
                 if not _bubble_busy:
                     if _phase == "morning":
-                        self.say("☀️ Morning!", 2.0); self.hearts(2)
+                        self.say(" Morning!", 2.0); self.hearts(2)
                     elif st != "sleep":
-                        self.say("🌙 sleepy…", 1.8)
+                        self.say(" sleepy…", 1.8)
         # adaptive throttle: 60 FPS active, ~24 FPS when peacefully idle
         ambient_only = all(p.kind in ("z", "dream", "snow", "petal", "leaf", "sparkle", "heart", "note")
                            for p in self.particles.particles)
@@ -860,7 +875,7 @@ class PetWindow(QWidget):
             self.brain.set_state("groom")
             other.hearts(3)
             self._bond_gain("social")
-            self.say("♥ grooming time", 1.4)
+            self.say(" grooming time", 1.4)
         elif action == "tag":
             self._social_mode = "tag"
             self.target_pet = other
@@ -941,7 +956,7 @@ class PetWindow(QWidget):
             self._bed_target = self._furniture_nearest("bed")
             if self._bed_target is not None:
                 self._bed_target.lower()
-            self.say("💤", 1.5)
+            self.say("", 1.5)
         elif state == "sniff":
             if self.brain.stats["hunger"] < 55:
                 self._bowl_target = self._furniture_nearest("bowls")
@@ -950,7 +965,7 @@ class PetWindow(QWidget):
                 self._toy_target = self._furniture_nearest(
                     self.rng.choice(["basket", "post"]))
         elif state == "wake":
-            self.say("…morning! ☀️", 1.8)
+            self.say("…morning! ", 1.8)
         elif state in ("jump", "play"):
             self.play_sound("excited")
         elif state == "eat":
@@ -1090,13 +1105,13 @@ class PetWindow(QWidget):
 
     def _deliver_gift(self):
         gift_name, gift_icon = self.rng.choice(
-            [("🌸 Flower", "🌸"), ("🪨 Shiny pebble", "✨"), ("⭐ Paper star", "⭐"),
-             ("🍀 Clover", "🍀")])
+            [(" Flower", ""), (" Shiny pebble", ""), (" Paper star", ""),
+             (" Clover", "")])
         self.brain.set_state("idle", short=True)
         if self.manager is not None and hasattr(self.manager, "spawn_item_for"):
             self.manager.spawn_item_for(self, "keepsake", gift_name, gift_icon)
         self.particles.confetti(8)
-        self.say("🎁 for you!", 1.8)
+        self.say(" for you!", 1.8)
 
     def _reach_item(self):
         item = self.target_item
@@ -1104,18 +1119,18 @@ class PetWindow(QWidget):
         if item.kind == "keepsake":
             self.bond.add_keepsake("keepsake", item.name)
             self.brain.set_state("play", short=True)
-            self.say(f"{item.name} — thank you! ♥", 2.2)
+            self.say(f"{item.name} — thank you! ", 2.2)
             self.hearts(5); self.play_sound("excited")
             item.consume(); return
         if item.kind == "water":
-            self.brain.react_drank(); self.say("💧 glug glug", 1.6); self._bond_gain("drink")
+            self.brain.react_drank(); self.say(" glug glug", 1.6); self._bond_gain("drink")
         elif item.kind == "toy":
             self.brain.set_state("play"); self.brain.stats["happiness"] = min(100, self.brain.stats["happiness"] + 12)
             self.brain.stats["energy"] = max(0, self.brain.stats["energy"] - 5)
-            self.say("🎾 got it!", 1.6); self.hearts(3); self.play_sound("excited"); self._bond_gain("play")
+            self.say(" got it!", 1.6); self.hearts(3); self.play_sound("excited"); self._bond_gain("play")
             item.consume(); return
         else:
-            self.brain.react_fed(item.name); self.say(f"{item.name} — yum! 😋", 1.8); self._bond_gain("feed")
+            self.brain.react_fed(item.name); self.say(f"{item.name} — yum! ", 1.8); self._bond_gain("feed")
         self.hearts(4); self.play_sound("eat")
         item.consume()
 
@@ -1140,7 +1155,7 @@ class PetWindow(QWidget):
                     self._perched = True
                     self._pick_perch_target(lg)
                     if self.bond.counters.get("perch", 0) == 0:
-                        self.bond.add_milestone("First window perch! 🪟", "🪟")
+                        self.bond.add_milestone("First window perch! ", "")
                     self._bond_gain("perch")
         target = self._desired_target(other)
         # perched pets walk the ledge top itself (no gravity, no floor target)
@@ -1181,16 +1196,16 @@ class PetWindow(QWidget):
                     if ledge is not None:
                         self._pick_perch_target(ledge)
                     if self.bond.counters.get("perch", 0) == 0:
-                        self.bond.add_milestone("First window perch! 🪟", "🪟")
+                        self.bond.add_milestone("First window perch! ", "")
                     self._bond_gain("perch")
-                    self.say("☁️ perch!", 1.0) if self.rng.random() < .4 else None
+                    self.say(" perch!", 1.0) if self.rng.random() < .4 else None
                 if st == "sniff" and self._bowl_target is not None:
                     if time.monotonic() - self._last_bowl > 45:
                         self._last_bowl = time.monotonic()
                         self.brain.stats["hunger"] = min(100, self.brain.stats["hunger"] + 20)
                         self.brain.set_state("eat", short=True)
                         self.particles.crumbs(3)
-                        self.say("🍽 snack time!", 1.4)
+                        self.say(" snack time!", 1.4)
                     self._bowl_target = None
                 if st == "play" and self._toy_target is not None:
                     self.hearts(3); self._bond_gain("play"); self._toy_target = None
@@ -1306,6 +1321,8 @@ class PetWindow(QWidget):
                     _sy = max(0.90, min(1.10, jump_pose(cfg["_state_t"])[1]))
                 elif st == "petted":
                     _sy = 1.0 - 0.08 * (0.5 + 0.5 * math.sin(t * 9))
+                elif st == "sleep":
+                    _sy = 1.0 + 0.025 * math.sin(t * 1.4)  # gentle breathing pulse
                 _tilt = float(cfg.get("_drag_tilt", 0.0) or 0.0)
                 p.save()
                 p.translate(w / 2, _gy)
@@ -1369,7 +1386,7 @@ class PetWindow(QWidget):
                 self.dragging = True; self._moved = True
                 self.brain.set_state("picked")
                 self.sweat(2)
-                self.say("😮!", 0.9)
+                self.say("!", 0.9)
             if self.dragging:
                 _tmove = time.monotonic()
                 _mdt = max(0.008, _tmove - self._last_move_t)
@@ -1396,10 +1413,10 @@ class PetWindow(QWidget):
             elif not self._moved:
                 # plain click = pet / poke
                 if self.brain.state == "sleep":
-                    self.brain.react_petted(); self.say("😾 …five more minutes…", 1.8) if self.brain.state == "annoyed" else None
+                    self.brain.react_petted(); self.say(" …five more minutes…", 1.8) if self.brain.state == "annoyed" else None
                 else:
                     self.brain.react_petted(); self.hearts(4); self.play_sound("happy"); self._bond_gain("pet")
-                    self.say(self.rng.choice(["♥", "hehe~", "purr…", "♥ ♥"]), 1.2)
+                    self.say(self.rng.choice(["", "hehe~", "purr…", " "]), 1.2)
                     self._show_hud()
             self._press = None
         e.accept()
@@ -1421,21 +1438,21 @@ class PetWindow(QWidget):
     def call_pet(self):
         if self.brain.state == "sleep":
             self.brain.set_state("wake"); return
-        self.brain.react_called(); self.say(f"{self.name}! ♥", 1.6); self.play_sound("happy")
+        self.brain.react_called(); self.say(f"{self.name}! ", 1.6); self.play_sound("happy")
         self.brain.set_state("follow_cursor")
 
     def toggle_sleep(self):
         if self.brain.state == "sleep":
-            self.brain.set_state("wake"); self.say("☀️ awake!", 1.4)
+            self.brain.set_state("wake"); self.say(" awake!", 1.4)
         else:
-            self.brain.set_state("sleep"); self.say("💤 good night…", 1.8)
+            self.brain.set_state("sleep"); self.say(" good night…", 1.8)
 
     def brush(self):
-        self.brain.react_brushed(); self.sparkles(7); self.say("✨ so shiny!", 1.6); self.play_sound("happy"); self._bond_gain("groom")
+        self.brain.react_brushed(); self.sparkles(7); self.say(" so shiny!", 1.6); self.play_sound("happy"); self._bond_gain("groom")
 
     def bathe(self):
         r = self.brain.react_bathed(); self.bubbles(9); self._bond_gain("bathe")
-        self.say("🫧 splish splash!" if r == "bathed" else "😾 I hate baths!", 1.8)
+        self.say(" splish splash!" if r == "bathed" else " I hate baths!", 1.8)
         self.play_sound("happy" if r == "bathed" else "annoyed")
 
     def take_photo(self):
@@ -1450,10 +1467,10 @@ class PetWindow(QWidget):
         pp = _QP(bg); pp.drawPixmap(0, 0, pm); pp.end()
         path = os.path.join(out_dir, f"{self.name}_{int(time.time())}.png")
         if bg.save(path):
-            self.say(f"📸 saved!\n{os.path.basename(path)}", 2.4); self.play_sound("excited")
+            self.say(f" saved!\n{os.path.basename(path)}", 2.4); self.play_sound("excited")
         else:
             logger.error("photo could not be written to %s", path)
-            self.say("📸 photo failed to save", 2.0)
+            self.say(" photo failed to save", 2.0)
 
     # ------------------------------------------------------------ menu
     def contextMenuEvent(self, e):
@@ -1461,59 +1478,59 @@ class PetWindow(QWidget):
         m = QMenu(self)
         dark = bool(self.manager.settings.get("theme_dark", False)) if self.manager and hasattr(self.manager, "settings") else False
         m.setStyleSheet(menu_qss(dark))
-        m.addAction(f"♥ Pet {self.name}", lambda: (self.brain.react_petted(), self.hearts(5)))
-        feed = m.addMenu("🍽 Feed…")
+        m.addAction(f" Pet {self.name}", lambda: (self.brain.react_petted(), self.hearts(5)))
+        feed = m.addMenu(" Feed…")
         for f in fam["foods"]:
             feed.addAction(f, lambda _f=f: self._feed(_f, "food"))
-        m.addAction("💧 Give water", lambda: self._feed("Water bowl", "water"))
-        toy = m.addMenu("🧸 Play…")
+        m.addAction(" Give water", lambda: self._feed("Water bowl", "water"))
+        toy = m.addMenu(" Play…")
         for tn in fam["toys"]:
             toy.addAction(tn, lambda _t=tn: self._throw_toy(_t))
-        act_laser = m.addAction("🔴 Laser pointer")
+        act_laser = m.addAction(" Laser pointer")
         act_laser.setCheckable(True)
         act_laser.setChecked(bool(self.manager.laser_active()) if self.manager and hasattr(self.manager, "laser_active") else False)
         act_laser.triggered.connect(lambda on: self.manager.toggle_laser(on) if self.manager and hasattr(self.manager, "toggle_laser") else None)
         m.addSeparator()
-        m.addAction("🖐 Brush fur", self.brush)
-        m.addAction("🫧 Bathe", self.bathe)
-        m.addAction(f"📣 Call {self.name}", self.call_pet)
-        m.addAction("💤 Sleep / Wake", self.toggle_sleep)
-        m.addAction("📸 Take photo", self.take_photo)
-        tricks_menu = m.addMenu("✨ Tricks")
+        m.addAction(" Brush fur", self.brush)
+        m.addAction(" Bathe", self.bathe)
+        m.addAction(f" Call {self.name}", self.call_pet)
+        m.addAction(" Sleep / Wake", self.toggle_sleep)
+        m.addAction(" Take photo", self.take_photo)
+        tricks_menu = m.addMenu(" Tricks")
         for key, (label, req, emoji) in TRICKS.items():
             unlocked = self.bond.trick_unlocked(key)
-            act = tricks_menu.addAction(f"{emoji} {label}" + ("" if unlocked else f"  🔒 Bond Lv {req}"))
+            act = tricks_menu.addAction(f"{emoji} {label}" + ("" if unlocked else f"Bond Lv {req}"))
             act.setEnabled(unlocked)
             act.triggered.connect(lambda _=False, k=key: self.perform_trick(k))
         sig_actions = signature_actions(self.breed)
         if sig_actions:
-            sig_menu = m.addMenu("✨ Species actions")
+            sig_menu = m.addMenu(" Species actions")
             for _st, _label, _ic in sig_actions:
                 sig_menu.addAction(_label, lambda _=False, s=_st: self.perform_species_action(s))
-        m.addAction("📖 Pet Journal", self.open_journal)
+        m.addAction(" Pet Journal", self.open_journal)
         m.addSeparator()
-        m.addAction("🎨 Customize…", lambda: self.manager.open_creator(self) if self.manager else None)
-        act_ct = m.addAction("👆 Click-through (ignore mouse)")
+        m.addAction(" Customize…", lambda: self.manager.open_creator(self) if self.manager else None)
+        act_ct = m.addAction(" Click-through (ignore mouse)")
         act_ct.setCheckable(True); act_ct.setChecked(self.click_through)
         act_ct.triggered.connect(lambda on: self.set_click_through(on))
         m.addSeparator()
-        m.addAction(f"➕ Add another pet…", lambda: self.manager.open_creator(None) if self.manager else None)
-        m.addAction(f"🗑 Remove {self.name}", lambda: self.manager.remove_pet(self) if self.manager else self.close())
+        m.addAction(f" Add another pet…", lambda: self.manager.open_creator(None) if self.manager else None)
+        m.addAction(f" Remove {self.name}", lambda: self.manager.remove_pet(self) if self.manager else self.close())
         # stats footer (disabled item)
         s = self.brain.stats
         info = m.addAction(f"{self.name} the {self.breed['name']} · {self.brain.personality} · "
-                           f"🍗{s['hunger']:.0f} 💧{s['thirst']:.0f} ♥{s['happiness']:.0f} ⚡{s['energy']:.0f}")
+                           f"{s['hunger']:.0f} {s['thirst']:.0f} {s['happiness']:.0f} {s['energy']:.0f}")
         info.setEnabled(False)
         m.exec(e.globalPos())
 
     def _feed(self, name, kind):
-        icon = FOOD_ICONS.get(name, "🥣") if kind != "water" else "🥣"
+        icon = FOOD_ICONS.get(name, "bowl") if kind != "water" else "drop"
         if self.manager and hasattr(self.manager, "spawn_item_for"):
             self.manager.spawn_item_for(self, kind, name, icon)
         self.say(f"{name}!", 1.2)
 
     def _throw_toy(self, name):
-        icon = TOY_ICONS.get(name, "🎾")
+        icon = TOY_ICONS.get(name, "ball")
         if self.manager and hasattr(self.manager, "spawn_item_for"):
             self.manager.spawn_item_for(self, "toy", name, icon, thrown=True)
         self.brain.set_state("chase_toy")

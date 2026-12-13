@@ -113,8 +113,8 @@ def test_theme_and_creator_cards(app):
     from vpet.creator import PetCreatorDialog
     light = theme.app_qss(False)
     dark = theme.app_qss(True)
-    assert "QGroupBox" in light and "#F9FAF9" in light and "#6DA34D" in light
-    assert "#111315" in dark and light != dark
+    assert "QGroupBox" in light and "#FAF9F7" in light and "#4F7D45" in light
+    assert "#0D0E10" in dark and light != dark
     theme.apply_theme(app, True)
     assert "QGroupBox" in app.styleSheet()
     theme.apply_theme(app, False)

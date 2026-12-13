@@ -147,7 +147,7 @@ class PetCreatorDialog(QDialog):
         self._preview_buttons = {}
         left.addLayout(row)
         left.addSpacing(10)
-        self.ok_btn = QPushButton("Save changes" if record else "Spawn pet on my desktop ♥")
+        self.ok_btn = QPushButton("Save changes" if record else "Spawn pet on my desktop ")
         self.ok_btn.setObjectName("primaryBtn")
         self.ok_btn.clicked.connect(self._accept)
         cancel = QPushButton("Cancel"); cancel.clicked.connect(self.reject)
@@ -159,7 +159,7 @@ class PetCreatorDialog(QDialog):
         form_host = QWidget(); cards = QVBoxLayout(form_host)
         cards.setSpacing(12); cards.setContentsMargins(2, 2, 8, 2)
 
-        animal_box, animal = _card("🐾 Animal")
+        animal_box, animal = _card(" Animal")
         self.cat_combo = QComboBox(); self.cat_combo.addItems(CATEGORIES)
         self.cat_combo.currentTextChanged.connect(self._refill_breeds)
         animal.addRow("Category", self.cat_combo)
@@ -167,7 +167,7 @@ class PetCreatorDialog(QDialog):
         animal.addRow("Species / Breed", self.breed_combo)
         self.custom_edit = QLineEdit()
         self.custom_edit.setPlaceholderText("e.g. A fluffy white Samoyed puppy · a tiny orange kitten · a blue budgie")
-        gen_btn = QPushButton("✨ Generate from description")
+        gen_btn = QPushButton(" Generate from description")
         gen_btn.clicked.connect(self._apply_custom)
         self.custom_info = QLabel(""); self.custom_info.setWordWrap(True); self.custom_info.setObjectName("hint")
         animal.addRow("Custom request", self.custom_edit)
@@ -175,7 +175,7 @@ class PetCreatorDialog(QDialog):
         animal.addRow("", self.custom_info)
         cards.addWidget(animal_box)
 
-        who_box, who = _card("🏷 Name & personality")
+        who_box, who = _card(" Name & personality")
         self.name_edit = QLineEdit(record.get("name", "Mochi") if record else "Mochi")
         who.addRow("Name", self.name_edit)
         self.pers_combo = QComboBox()
@@ -185,9 +185,9 @@ class PetCreatorDialog(QDialog):
         who.addRow("Gender (optional)", self.gender_combo)
         cards.addWidget(who_box)
 
-        look_box, look = _card("🎨 Look")
+        look_box, look = _card(" Look")
         self.sprite_combo = QComboBox()
-        self.sprite_combo.addItem("Procedural (built-in)", "")
+        self.sprite_combo.addItem("Procedural / Custom Colors", "none")
         for pack in self._sprite_packs.values():
             self.sprite_combo.addItem(f"{pack.name}", pack.id)
         look.addRow("Custom Sprite Pack", self.sprite_combo)
@@ -213,13 +213,19 @@ class PetCreatorDialog(QDialog):
         pet_level = level_for_xp(bond_xp or 0)
         for key, (label, req) in BONUS_ACCESSORIES.items():
             if pet_level >= req or cfg0.get("accessory") == key:
-                self.acc_combo.addItem(f"{label} ✨", key)
+                self.acc_combo.addItem(f"{label} ", key)
         look.addRow("Accessory / outfit", self.acc_combo)
-        self.fluffy_check = QCheckBox("Fluffy coat")
-        look.addRow("", self.fluffy_check)
+        from .widgets import ToggleSwitch
+        self.fluffy_check = ToggleSwitch(bool(cfg0.get("fluffy", breed0.get("fluffy", False))))
+        _fluffy_row = QHBoxLayout()
+        _fluffy_row.addWidget(self.fluffy_check)
+        _fluffy_row.addWidget(QLabel("Fluffy coat"))
+        _fluffy_row.addStretch(1)
+        _fluffy_w = QWidget(); _fluffy_w.setLayout(_fluffy_row)
+        look.addRow("Coat", _fluffy_w)
         cards.addWidget(look_box)
 
-        color_box, colors = _card("🌈 Colours")
+        color_box, colors = _card(" Colours")
         preset_grid = QGridLayout(); preset_grid.setSpacing(6)
         for i, (pname, pvals) in enumerate(PALETTE_PRESETS.items()):
             pb = QPushButton(pname); pb.setObjectName("pillBtn")
@@ -243,14 +249,14 @@ class PetCreatorDialog(QDialog):
         colors.addRow(gw)
         cards.addWidget(color_box)
 
-        size_box, sizing = _card("📐 Size & speed")
+        size_box, sizing = _card(" Size & speed")
         self.size_slider = QSlider(Qt.Orientation.Horizontal); self.size_slider.setRange(45, 190); self.size_slider.setValue(100)
         self.size_val = QLabel("1.00×")
         srow = QHBoxLayout(); srow.addWidget(self.size_slider); srow.addWidget(self.size_val)
         sw = QWidget(); sw.setLayout(srow); sizing.addRow("Body size", sw)
         self.speed_slider = QSlider(Qt.Orientation.Horizontal); self.speed_slider.setRange(40, 220); self.speed_slider.setValue(100)
         sizing.addRow("Movement speed", self.speed_slider)
-        rand_btn = QPushButton("🎲 Randomize look")
+        rand_btn = QPushButton(" Randomize look")
         rand_btn.clicked.connect(self._randomize)
         sizing.addRow("", rand_btn)
         cards.addWidget(size_box)
@@ -336,6 +342,15 @@ class PetCreatorDialog(QDialog):
             if _pi >= 0: self.pattern_combo.setCurrentIndex(_pi)
         self.fluffy_check.setChecked(bool(breed.get("fluffy", False)))
         for b in (self.fur_btn, self.belly_btn, self.eye_btn): b._refresh()
+        # breeds with a bundled HD Cel pack auto-select it in the preview
+        _combo = getattr(self, "sprite_combo", None)
+        if _combo is not None:
+            from .sprites import default_pack_for_breed as _dpfb
+            _pid = _dpfb(bid)
+            if _pid:
+                _si = _combo.findData(_pid)
+                if _si >= 0:
+                    _combo.setCurrentIndex(_si)
         self._rebuild_preview_buttons(breed)
         self._refresh_preview()
 
@@ -456,7 +471,7 @@ class PetCreatorDialog(QDialog):
                     pattern=self.pattern_combo.currentData() or self.pattern_combo.currentText(),
                     style=self.style_combo.currentText(),
                     accessory=self.acc_combo.currentData() or self.acc_combo.currentText(),
-                    sprite_pack=self.sprite_combo.currentData() or "",
+                    sprite_pack=self.sprite_combo.currentData() or "none",
                     acc_color=self.acc_btn._color,
                     fluffy=self.fluffy_check.isChecked(),
                     gender=self.gender_combo.currentText() if self.gender_combo.currentText() != "—" else "",

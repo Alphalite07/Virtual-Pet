@@ -173,7 +173,8 @@ def test_hub_builds_and_chat_executes(app, tmp_path, monkeypatch):
     app.processEvents()
     hub = mgr._hub
     assert hub is not None and hub.isVisible()
-    assert hub.stack.count() == 5
+    assert hub.stack.count() == 4
+    assert [b.text() for b in hub._nav_buttons] == ["Home", "Pets", "Focus", "Settings"]
     hub.chat_input.setText("how are you?")
     hub._send_chat(); app.processEvents()
     assert hub.chat_list.count() >= 2

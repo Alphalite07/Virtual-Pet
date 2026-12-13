@@ -1,0 +1,150 @@
+{
+  "id": "alligator",
+  "name": "Alligator",
+  "frame_w": 428,
+  "frame_h": 224,
+  "fps": 12.0,
+  "anchor": [
+    0.5,
+    0.98
+  ],
+  "flip_horizontal": false,
+  "pixel_art": false,
+  "states": {
+    "idle": {
+      "file": "sheet.png",
+      "col": 0,
+      "row": 0,
+      "frames": 4,
+      "sequence": [
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        3,
+        0
+      ],
+      "fps": 5
+    },
+    "walk": {
+      "file": "sheet.png",
+      "col": 0,
+      "row": 1,
+      "frames": 4,
+      "fps": 9
+    },
+    "run": {
+      "file": "sheet.png",
+      "col": 0,
+      "row": 1,
+      "frames": 4,
+      "fps": 13
+    },
+    "swim": {
+      "file": "sheet.png",
+      "col": 0,
+      "row": 1,
+      "frames": 4,
+      "fps": 9
+    },
+    "play": {
+      "file": "sheet.png",
+      "col": 0,
+      "row": 2,
+      "frames": 1
+    },
+    "prowl": {
+      "file": "sheet.png",
+      "col": 0,
+      "row": 2,
+      "frames": 1
+    },
+    "stalk": {
+      "file": "sheet.png",
+      "col": 0,
+      "row": 2,
+      "frames": 1
+    },
+    "picked": {
+      "file": "sheet.png",
+      "col": 0,
+      "row": 2,
+      "frames": 1
+    },
+    "jump": {
+      "file": "sheet.png",
+      "col": 0,
+      "row": 2,
+      "frames": 1
+    },
+    "happy": {
+      "file": "sheet.png",
+      "col": 1,
+      "row": 2,
+      "frames": 1
+    },
+    "eat": {
+      "file": "sheet.png",
+      "col": 1,
+      "row": 2,
+      "frames": 1
+    },
+    "mini_roar": {
+      "file": "sheet.png",
+      "col": 1,
+      "row": 2,
+      "frames": 1
+    },
+    "roar": {
+      "file": "sheet.png",
+      "col": 1,
+      "row": 2,
+      "frames": 1
+    },
+    "jaw_chomp": {
+      "file": "sheet.png",
+      "col": 1,
+      "row": 2,
+      "frames": 1
+    },
+    "breath_puff": {
+      "file": "sheet.png",
+      "col": 1,
+      "row": 2,
+      "frames": 1
+    },
+    "petted": {
+      "file": "sheet.png",
+      "col": 1,
+      "row": 2,
+      "frames": 1
+    },
+    "focus_buddy": {
+      "file": "sheet.png",
+      "col": 2,
+      "row": 2,
+      "frames": 1
+    },
+    "sit": {
+      "file": "sheet.png",
+      "col": 2,
+      "row": 2,
+      "frames": 1
+    },
+    "bask": {
+      "file": "sheet.png",
+      "col": 2,
+      "row": 2,
+      "frames": 1
+    },
+    "sleep": {
+      "file": "sheet.png",
+      "col": 3,
+      "row": 2,
+      "frames": 1
+    }
+  },
+  "breed_id": "alligator"
+}

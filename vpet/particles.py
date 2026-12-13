@@ -65,7 +65,7 @@ class ParticleSystem:
             self.spawn("note", x + self.rng.uniform(-.1, .1), y,
                        vx=self.rng.uniform(-.02, .05), vy=self.rng.uniform(-.14, -.09),
                        life=self.rng.uniform(1.2, 1.8), size=self.rng.uniform(12, 16),
-                       text="♪", vr=self.rng.uniform(-30, 30))
+                                               text="", vr=self.rng.uniform(-30, 30))
 
     def sparkles(self, n=5, x=0.5, y=0.4):
         for _ in range(n):
@@ -165,18 +165,34 @@ class ParticleSystem:
                 continue
             x, y = p.x * w, p.y * h
             if p.kind == "heart":
-                painter.setFont(QFont("Segoe UI", int(p.size)))
-                painter.setPen(QColor(232, 84, 120, alpha))
-                painter.drawText(QPointF(x, y), "♥")
+                s = max(3.0, float(p.size) * 0.34)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(QColor(232, 84, 120, alpha)))
+                painter.drawEllipse(QPointF(x - s * 0.45, y - s * 0.35), s * 0.62, s * 0.62)
+                painter.drawEllipse(QPointF(x + s * 0.45, y - s * 0.35), s * 0.62, s * 0.62)
+                painter.drawPolygon([QPointF(x - s, y - s * 0.1),
+                                     QPointF(x + s, y - s * 0.1),
+                                     QPointF(x, y + s * 1.2)])
             elif p.kind == "note":
-                painter.setFont(QFont("Segoe UI", int(p.size)))
-                painter.setPen(QColor(110, 140, 200, alpha))
-                painter.save(); painter.translate(x, y); painter.rotate(math.sin(p.age * 3 + p.seed) * 14)
-                painter.drawText(QPointF(0, 0), "♪"); painter.restore()
+                painter.save(); painter.translate(x, y)
+                painter.rotate(math.sin(p.age * 3 + p.seed) * 14)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(QColor(110, 140, 200, alpha)))
+                r = max(2.5, float(p.size) * 0.20)
+                painter.drawEllipse(QPointF(-r, 0.0), r, r * 0.82)
+                pen = painter.pen(); pen.setColor(QColor(110, 140, 200, alpha))
+                pen.setWidthF(1.6); painter.setPen(pen)
+                painter.drawLine(QPointF(0.0, 0.0), QPointF(0.0, -r * 3.4))
+                painter.drawLine(QPointF(0.0, -r * 3.4), QPointF(r * 1.9, -r * 2.6))
+                painter.restore()
             elif p.kind == "sparkle":
-                painter.setFont(QFont("Segoe UI", int(p.size)))
-                painter.setPen(QColor(245, 197, 66, alpha))
-                painter.drawText(QPointF(x, y), "✦")
+                s = max(3.0, float(p.size) * 0.30)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(QColor(245, 197, 66, alpha)))
+                painter.drawPolygon([QPointF(x, y - s), QPointF(x + s * 0.28, y - s * 0.28),
+                                     QPointF(x + s, y), QPointF(x + s * 0.28, y + s * 0.28),
+                                     QPointF(x, y + s), QPointF(x - s * 0.28, y + s * 0.28),
+                                     QPointF(x - s, y), QPointF(x - s * 0.28, y - s * 0.28)])
             elif p.kind == "z":
                 sz = int(p.size * (0.8 + u * 0.9))
                 painter.setFont(QFont("Segoe UI", max(8, sz), QFont.Weight.Bold))

@@ -174,6 +174,7 @@ class SoundscapePlayer:
                 if k in self.volumes:
                     self.volumes[k] = max(0.0, min(1.0, float(v)))
         self._effects = {}
+        self._watchdog = None
         if cache_dir is None:
             return
         try:
@@ -186,9 +187,15 @@ class SoundscapePlayer:
             for name, path in paths.items():
                 fx = QSoundEffect()
                 fx.setSource(QUrl.fromLocalFile(os.path.abspath(path)))
-                fx.setLoopCount(-1)  # infinite loop
+                # NOTE: no setLoopCount — this Qt build stubs it (warns on
+                # -1, ignores values). Looping is done by the watchdog
+                # replay below, which works on every backend.
                 self._effects[name] = fx
             self.enabled = True
+            from PyQt6.QtCore import QTimer as _QT
+            self._watchdog = _QT()
+            self._watchdog.timeout.connect(self._ensure_playing)
+            self._watchdog.setInterval(700)
             self._apply()
         except Exception as e:
             logger.warning("soundscape unavailable (%s); running silent", e)
@@ -199,14 +206,26 @@ class SoundscapePlayer:
         for name, fx in self._effects.items():
             fx.setVolume(self.volumes[name] * (0.9 if self.master else 0.0))
 
+    def _ensure_playing(self):
+        if not self.enabled or not self.master:
+            return
+        for name, fx in self._effects.items():
+            if self.volumes.get(name, 0) > 0 and not fx.isPlaying():
+                try:
+                    fx.play()
+                except Exception:
+                    pass
+
     def set_master(self, on):
         self.master = bool(on)
         self._apply()
         if self.master:
-            for fx in self._effects.values():
-                if not fx.isPlaying():
-                    fx.play()
+            self._ensure_playing()
+            if getattr(self, "_watchdog", None) is not None:
+                self._watchdog.start()
         else:
+            if getattr(self, "_watchdog", None) is not None:
+                self._watchdog.stop()
             for fx in self._effects.values():
                 fx.stop()
 

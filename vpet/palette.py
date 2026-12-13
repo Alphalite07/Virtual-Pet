@@ -76,6 +76,7 @@ try:
             self.hint = QLabel("↵ run · esc close · Ctrl+Shift+Space reopens", objectName="hint")
             lay.addWidget(self.hint)
             self._commands = []
+            self._dark = False
             self._hotkey_prev = (False, False, False)
             self._hotkey_timer = QTimer(self)
             self._hotkey_timer.timeout.connect(self._poll_hotkey)
@@ -135,7 +136,7 @@ try:
         def _refresh(self, text=""):
             self.results.clear()
             for _s, label, hint, _fn in self.matches(text):
-                self.results.addItem(f"{label}" + (f"  —  {hint}" if hint else ""))
+                self.results.addItem(f"{label}" + (f"—  {hint}" if hint else ""))
             if self.results.count():
                 self.results.setCurrentRow(0)
 
@@ -146,14 +147,25 @@ try:
             else:
                 self.show_at_cursor()
 
+        def theme_changed(self, dark):
+            if hasattr(self, "results"):
+                self._style_results(dark)
+            self.update()
+
+        def _style_results(self, dark):
+            from .theme import colors
+            c = colors(bool(dark))
+            self._dark = bool(dark)
+            self.results.setStyleSheet(
+                f"QListWidget::item:selected {{ background: {c['button_hover']};"
+                f" color: {c['text']}; }}"
+                f"QListWidget::item {{ color: {c['text']}; }}")
+
         def show_at_cursor(self):
             self._build_commands()
             dark = bool(self.manager.settings.get("theme_dark", False)) \
                 if hasattr(self.manager, "settings") else False
-            text_c = "#F2F4F3" if dark else "#181A19"
-            self.results.setStyleSheet(
-                f"QListWidget::item:selected {{ background: #6DA34D; color: #FFFFFF; }}"
-                f"QListWidget::item {{ color: {text_c}; }}")
+            self._style_results(dark)
             scr = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
             geo = scr.availableGeometry()
             self.adjustSize()

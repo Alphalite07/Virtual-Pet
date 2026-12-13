@@ -184,6 +184,85 @@ def test_folder_and_preview_pipeline(app, tmp_path):
     assert pack.frame("walk", 0, 1) is not None
 
 
+HD_PACKS = ["white_tiger", "bengal_tiger", "black_panther", "lion_cub",
+            "snow_leopard", "baby_dragon", "alligator", "baby_trex",
+            "corgi", "calico_cat", "red_fox", "arctic_wolf",
+            "giant_panda", "axolotl"]
+PRESET_STATES = ["idle", "walk", "run", "swim", "play", "prowl", "stalk",
+                 "picked", "jump", "happy", "eat", "mini_roar", "roar",
+                 "jaw_chomp", "breath_puff", "petted", "focus_buddy",
+                 "sit", "bask", "sleep"]
+
+
+def test_all_fourteen_hd_packs_load_and_render(app):
+    from vpet.sprites import discover_default_packs, draw_sprite_frame
+    from PyQt6.QtGui import QPainter as _QP
+    packs = discover_default_packs()
+    assert set(packs) >= set(HD_PACKS)
+    for pid in HD_PACKS:
+        pack = packs[pid]
+        assert pack.pixel_art is False                      # HD cel, smooth scaling
+        assert 190 <= pack.frame_h <= 230, (pid, pack.frame_h)
+        for st in PRESET_STATES:
+            assert pack.frame(st, 0.31, 1) is not None, (pid, st)
+        # idle blink sequence rides on top of the pack's own fps
+        assert pack.states["idle"].get("sequence") == [0, 0, 0, 1, 0, 2, 3, 0]
+        assert pack.states["walk"].get("fps") == 9
+        assert pack.states["run"].get("fps") == 13
+        from PyQt6.QtGui import QPixmap as _PM
+        pm = _PM(220, 180); pm.fill(QColor(0, 0, 0, 0))
+        p = _QP(pm)
+        assert draw_sprite_frame(p, pack, "walk", 0.2, 1, 220, 180)
+        p.end()
+        img = pm.toImage()
+        opaque = sum(1 for y in range(img.height()) for x in range(img.width())
+                     if img.pixelColor(x, y).alpha() > 200)
+        assert opaque > 300, pid
+
+
+def test_hd_pack_breed_metadata(app):
+    from vpet.sprites import discover_default_packs
+    from vpet.cel_importer import PRESET_BREED_MAP
+    from vpet.data import BREED_BY_ID
+    packs = discover_default_packs()
+    for pid, breed_id in PRESET_BREED_MAP.items():
+        assert pid in packs, pid
+        assert packs[pid].breed_id == breed_id, pid
+        assert breed_id in BREED_BY_ID, breed_id
+
+
+def test_watermark_corner_clean_on_hero_packs(app):
+    from vpet.sprites import discover_default_packs
+    packs = discover_default_packs()
+    for pid in ("baby_dragon", "alligator", "white_tiger"):
+        pack = packs[pid]
+        for st in ("idle", "sleep", "walk"):
+            for t in (0.0, 0.4):
+                img = pack.frame(st, t, 1).toImage()
+                w, h = img.width(), img.height()
+                corner = [(x, y) for y in range(int(h * 0.9), h)
+                          for x in range(int(w * 0.9), w)
+                          if img.pixelColor(x, y).alpha() > 24]
+                assert not corner, (pid, st, t, corner[:3])
+
+
+def test_panda_bamboo_and_axolotl_bubbles_preserved(app):
+    from vpet.sprites import discover_default_packs
+    packs = discover_default_packs()
+
+    def count(img, pred):
+        return sum(1 for y in range(img.height()) for x in range(img.width())
+                   if img.pixelColor(x, y).alpha() > 200 and pred(img.pixelColor(x, y)))
+
+    panda = packs["giant_panda"].frame("idle", 1.0, 1).toImage()   # seq frame 2 = bamboo pose
+    assert count(panda, lambda c: c.green() > c.red() + 30 and c.green() > c.blue() + 25) > 500
+    axo = packs["axolotl"].frame("happy", 0.0, 1).toImage()        # bubbles by the face
+    assert count(axo, lambda c: c.blue() > c.red() + 30 and c.green() > c.red() + 30) > 200
+    for pid in ("black_panther", "calico_cat"):
+        eyes = packs[pid].frame("idle", 0.0, 1).toImage()
+        assert count(eyes, lambda c: c.green() > c.red() + 40 and c.green() > c.blue() + 15) > 40, pid
+
+
 def test_cli_batch_convert(app, tmp_path):
     src = _sheet(tmp_path, "cli_sheet.png", 200, 120, "#FFFFFF",
                  lambda p: _draw_cat(p, 20, 40, 1.0))

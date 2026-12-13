@@ -137,7 +137,7 @@ def test_all_four_sprite_packs_render(app):
     from vpet.sprites import discover_default_packs, draw_sprite_frame
     from PyQt6.QtGui import QPixmap, QPainter
     packs = discover_default_packs()
-    assert set(packs) >= {"pixel_slime", "chibi_corgi", "chibi_calico", "chibi_fox"}
+    assert set(packs) >= {"corgi", "white_tiger", "baby_dragon", "alligator"}
     for pid, pack in packs.items():
         for st in ("idle", "walk", "sleep", "happy", "eat", "picked", "focus_buddy"):
             fr = pack.frame(st, 0.4, 1)

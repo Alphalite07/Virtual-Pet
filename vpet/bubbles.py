@@ -153,11 +153,16 @@ if QWidget is not None:
             self._dur = max(0.4, float(duration))
             self._t0 = time.monotonic()
             self.active = True
+            self._dark = bool(dark)
             self.setWindowOpacity(0.0)
             self._update_position()
             self.show()
             if not self._timer.isActive():
                 self._timer.start()
+
+        def theme_changed(self, dark):
+            self._dark = bool(dark)
+            self.update()
 
         def hide_now(self):
             self.active = False
@@ -178,8 +183,13 @@ if QWidget is not None:
         def _update_position(self):
             if self._anchor_provider is None:
                 return
-            a = self._anchor_provider()
-            rect = (float(a.x()), float(a.y()), float(a.width()), float(a.height()))
+            try:
+                a = self._anchor_provider()
+                rect = (float(a.x()), float(a.y()), float(a.width()), float(a.height()))
+            except RuntimeError:
+                # the pet's C++ widget vanished while the bubble was live
+                self.hide_now()
+                return
             x, y, tail_x, below = bubble_position(self.width(), self.height(),
                                                   rect, self._bounds())
             self._tail_x, self._below = tail_x, below
@@ -216,10 +226,10 @@ if QWidget is not None:
             fill, border, text_c = bubble_colors(self._dark)
             w, h = self.width(), self.height()
             # soft shadow (two offset translucent cards)
-            for dy, alpha in ((5, 26), (2, 34)):
+            for dy, alpha in ((3, 22), (1, 30)):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QBrush(QColor(30, 25, 18, alpha)))
-                p.drawRoundedRect(QRectF(2, dy, w - 4, h - 8), 14, 14)
+                p.drawRoundedRect(QRectF(2, dy, w - 4, h - 12), 14, 14)
             _fill = bubble_fill(self._dark, 232)  # frosted-glass translucency
             p.setBrush(QBrush(_fill))
             p.setPen(QPen(QColor(border), 1.0))
@@ -257,7 +267,7 @@ if QWidget is not None:
             self.setFixedSize(320, 84)
             self._title = ""
             self._msg = ""
-            self._icon = "🐾"
+            self._icon = "paw"
             self._dark = False
             self._t0 = 0.0
             self._dur = 4.5
@@ -267,7 +277,7 @@ if QWidget is not None:
             self._timer.setInterval(33)
 
         @classmethod
-        def show_toast(cls, title, msg, icon="🐾", duration=4.5, dark=False):
+        def show_toast(cls, title, msg, icon="paw", duration=4.5, dark=False):
             toast = cls()
             toast._title, toast._msg, toast._icon = str(title), str(msg), icon
             toast._dark = bool(dark)
@@ -284,6 +294,10 @@ if QWidget is not None:
         def dismiss_all(cls):
             for t in list(cls._active):
                 t._finish()
+
+        def theme_changed(self, dark):
+            self._dark = bool(dark)
+            self.update()
 
         def _screen_bounds(self):
             from PyQt6.QtWidgets import QApplication
@@ -340,7 +354,12 @@ if QWidget is not None:
             p.setBrush(QBrush(_tf)); p.setPen(QPen(QColor(border), 1.0))
             p.drawRoundedRect(QRectF(2, 2, w - 4, h - 8), 16, 16)
             p.setPen(QColor(text_c)); p.setFont(QFont("Segoe UI Emoji", 20))
-            p.drawText(QRectF(12, 8, 40, 40), Qt.AlignmentFlag.AlignCenter, self._icon)
+            try:
+                from .icons import icon_pixmap
+                pm = icon_pixmap(str(self._icon), 22, text_c)
+                p.drawPixmap(21, 17, pm)
+            except Exception:
+                p.drawText(QRectF(12, 8, 40, 40), Qt.AlignmentFlag.AlignCenter, "")
             p.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
             p.drawText(QRectF(56, 10, w - 68, 22), self._title)
             p.setFont(QFont("Segoe UI", 10))

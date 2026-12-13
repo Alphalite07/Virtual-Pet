@@ -10,6 +10,15 @@ The system-tray icon manages all pets (add, call, click-through, ...).
 Pets, stats and customisation persist between runs.
 """
 import sys
+
+# Crash diagnostics first: faulthandler + excepthooks + Qt message handler
+# write every fault to <AppData>/VPet/crash.log (even in the windowed exe).
+try:
+    from vpet.crashlog import install as _install_crashlog
+    _install_crashlog()
+except Exception:
+    pass
+
 from vpet.app import main
 
 if __name__ == "__main__":

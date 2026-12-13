@@ -18,15 +18,12 @@ def app():
 
 def test_filter_keys_and_fuzzy_search():
     from vpet.hub import GALLERY_FILTERS, breed_matches, filter_key_for_breed
-    assert GALLERY_FILTERS == ["All", "Featured", "Big Cats", "Reptiles & Dinos",
-                               "Mythical", "Aquatic", "Dogs", "Cats", "Wild & Farm", "Sprite Packs"]
+    assert GALLERY_FILTERS == ["All", "Big Cats", "Mythical & Reptiles", "Cozy & Wild"]
     assert filter_key_for_breed(BREED_BY_ID["white_tiger"]) == "Big Cats"
-    assert filter_key_for_breed(BREED_BY_ID["alligator"]) == "Reptiles & Dinos"
-    assert filter_key_for_breed(BREED_BY_ID["baby_dragon"]) == "Mythical"
-    assert filter_key_for_breed(BREED_BY_ID["mini_shark"]) == "Aquatic"
-    assert filter_key_for_breed(BREED_BY_ID["corgi"]) == "Dogs"
-    assert filter_key_for_breed(BREED_BY_ID["persian"]) == "Cats"
-    assert filter_key_for_breed(BREED_BY_ID["cow"]) == "Wild & Farm"
+    assert filter_key_for_breed(BREED_BY_ID["alligator"]) == "Mythical & Reptiles"
+    assert filter_key_for_breed(BREED_BY_ID["baby_dragon"]) == "Mythical & Reptiles"
+    assert filter_key_for_breed(BREED_BY_ID["corgi"]) == "Cozy & Wild"
+    assert filter_key_for_breed(BREED_BY_ID["persian"]) == "Cozy & Wild"
     # fuzzy searches from the spec
     assert breed_matches(BREED_BY_ID["white_tiger"], "white tiger")
     assert breed_matches(BREED_BY_ID["alligator"], "gator")
@@ -36,35 +33,35 @@ def test_filter_keys_and_fuzzy_search():
     assert not breed_matches(BREED_BY_ID["corgi"], "white tiger")
 
 
-def test_gallery_builds_featured_and_catalog(app, tmp_path, monkeypatch):
+def test_gallery_is_hd_only_and_filters(app, tmp_path, monkeypatch):
     from vpet import storage
     path = str(tmp_path / "pets.json")
     monkeypatch.setattr(storage, "data_path", lambda: path)
     from vpet.app import PetManager
+    from vpet.hub import FEATURED_PACK_ORDER, _GalleryCard
     mgr = PetManager(app)
     pet = mgr.spawn_pet(storage.new_pet_record("corgi", "Mochi", "playful"))
     hub = mgr.open_hub(pet)
     app.processEvents()
-    featured_ids = [c.property("breed_id") for c in hub._featured_cards]
-    assert featured_ids == ["white_tiger", "alligator", "baby_dragon", "mini_shark", "kitsune"]
-    # catalog under All shows every breed card
-    hub._set_filter("All"); hub.pet_search.setText("")
-    hub._refresh_catalog(); app.processEvents()
-    cards = [w for w in hub.catalog_grid_host.findChildren(type(hub._featured_cards[0]))
-             if w.property("breed_id")]
-    assert len(cards) >= len(BREEDS) - 2
-    # filter narrows to big cats only
+    # All: exactly the 14 bundled HD Cel pets, no procedural breed cards
+    ids = [c.property("breed_id") for c in hub._hd_pack_cards]
+    assert len(ids) == 14 and set(ids) == set(FEATURED_PACK_ORDER)
+    assert "pixel_slime" not in ids
+    # filter narrows to big cats only (pack ids)
     hub._set_filter("Big Cats"); hub._refresh_catalog(); app.processEvents()
-    ids = [w.property("breed_id") for w in hub.catalog_grid_host.findChildren(type(hub._featured_cards[0]))
-           if w.property("breed_id")]
+    ids = [c.property("breed_id") for c in hub._hd_pack_cards]
     assert set(ids) == {"bengal_tiger", "white_tiger", "snow_leopard",
-                        "black_panther", "lion", "cheetah"}
+                        "black_panther", "lion_cub"}
     # fuzzy search narrows further
     hub.pet_search.setText("gator")
     hub._set_filter("All"); hub._refresh_catalog(); app.processEvents()
-    ids = [w.property("breed_id") for w in hub.catalog_grid_host.findChildren(type(hub._featured_cards[0]))
-           if w.property("breed_id")]
-    assert "alligator" in ids and set(ids) <= {"alligator", "crocodile", "chameleon", "bearded_dragon"}
+    ids = [c.property("breed_id") for c in hub._hd_pack_cards]
+    assert ids == ["alligator"]
+    # no developer jargon on the cards (name + one Adopt/Active pill only)
+    from PyQt6.QtWidgets import QLabel
+    for card in hub._hd_pack_cards:
+        text = " ".join(l.text() for l in card.findChildren(QLabel))
+        assert "frames" not in text and "fps" not in text and "breed_id" not in text
     hub.close(); hub.deleteLater()
     mgr.quit_all(); app.processEvents()
 
@@ -125,8 +122,8 @@ def test_signature_actions_via_hud_chat_palette(app, tmp_path, monkeypatch):
     # HUD signature button exists and triggers the roar
     tiger._show_hud(); app.processEvents()
     assert tiger._hud._signature_btn is not None
-    assert tiger._hud._signature_btn.text().startswith("Prowl") or \
-        tiger._hud._signature_btn.text().startswith("Roar")
+    assert tiger._hud._signature_btn.toolTip() in ("Prowl", "Roar")
+    assert not tiger._hud._signature_btn.icon().isNull()
     tiger._hud_action("signature")
     assert tiger.brain.state == "stalk"          # first signature action for big cats
 

@@ -132,9 +132,9 @@ def test_cross_feature_integration(app, tmp_path, monkeypatch):
 
     # theme toggling applies app-wide QSS
     mgr._toggle_theme(True)
-    assert "#111315" in app.styleSheet()
+    assert "#0D0E10" in app.styleSheet()
     mgr._toggle_theme(False)
-    assert "#F9FAF9" in app.styleSheet()
+    assert "#FAF9F7" in app.styleSheet()
 
     # pause roaming stops the pet timer; resume restarts it
     mgr._toggle_pause(True)
@@ -165,7 +165,7 @@ def test_cross_feature_integration(app, tmp_path, monkeypatch):
     # creator + journal construct with this pet (sprite packs + bonus accessories)
     from vpet.creator import PetCreatorDialog
     dlg = PetCreatorDialog(None, pet.to_record(), sprite_packs=mgr.sprite_packs)
-    assert dlg.sprite_combo.findData("pixel_slime") >= 0
+    assert dlg.sprite_combo.findData("corgi") >= 0
     assert dlg.acc_combo.findData("crown") >= 0        # Lv5 unlock visible in creator
     dlg.close(); dlg.deleteLater()
     snap = pet.journal_snapshot()

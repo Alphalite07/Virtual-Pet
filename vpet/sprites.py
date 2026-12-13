@@ -30,6 +30,40 @@ _FALLBACKS = {
     "eat": "idle", "drink": "idle", "picked": "idle",
 }
 
+# breed_id -> bundled HD Classic Cel pack id (the default visual for that
+# species everywhere: saved-pet migration, Adopt, Creator, chat, palette)
+DEFAULT_PACK_FOR_BREED = {
+    "corgi": "corgi",
+    "white_tiger": "white_tiger",
+    "bengal_tiger": "bengal_tiger",
+    "black_panther": "black_panther",
+    "lion": "lion_cub",
+    "snow_leopard": "snow_leopard",
+    "baby_dragon": "baby_dragon",
+    "alligator": "alligator",
+    "crocodile": "alligator",
+    "mini_trex": "baby_trex",
+    "calico": "calico_cat",
+    "fox": "red_fox",
+    "arctic_wolf": "arctic_wolf",
+    "giant_panda": "giant_panda",
+    "axolotl": "axolotl",
+    "pink_axolotl": "axolotl",
+}
+
+# retired bundled packs -> their HD successors
+LEGACY_PACK_MAP = {
+    "chibi_corgi": "corgi",
+    "chibi_calico": "calico_cat",
+    "chibi_fox": "red_fox",
+}
+
+
+def default_pack_for_breed(breed_id):
+    """HD Cel pack id for a breed, or None when the breed has no bundled
+    HD pack (procedural fallback / user-imported packs still apply)."""
+    return DEFAULT_PACK_FOR_BREED.get(breed_id)
+
 
 class PackError(ValueError):
     pass
@@ -48,6 +82,9 @@ class SpritePack:
         # pixel_art packs scale with crisp nearest-neighbor; HD cel packs
         # scale smooth. Declared per-pack in pack.json ("pixel_art": true).
         self.pixel_art = bool(manifest.get("pixel_art", False))
+        # optional species link: spawning this pack uses the real breed
+        # (voice, personality, signature actions) as the pet's chassis
+        self.breed_id = manifest.get("breed_id") or None
         anchor = manifest.get("anchor", [0.5, 0.95])
         self.anchor = (float(anchor[0]), float(anchor[1])) if len(anchor) == 2 else (0.5, 0.95)
         self.flip_horizontal = bool(manifest.get("flip_horizontal", False))
@@ -101,7 +138,13 @@ class SpritePack:
         if info is None:
             return None
         _name, frames, col0, row, img = info
-        idx = int(t * self.fps) % max(1, frames)
+        spec = self.states[_name]
+        spec_fps = float(spec.get("fps", self.fps)) or self.fps
+        seq = spec.get("sequence")
+        if seq:
+            idx = int(seq[int(t * spec_fps) % len(seq)])
+        else:
+            idx = int(t * spec_fps) % max(1, frames)
         x = (col0 + idx) * self.frame_w
         y = row * self.frame_h
         if x + self.frame_w > img.width() or y + self.frame_h > img.height():

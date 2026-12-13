@@ -42,6 +42,42 @@ logger = logging.getLogger(__name__)
 
 ROW_STATE_DEFAULTS = ["idle", "walk", "sleep", "happy", "eat", "picked",
                       "focus_buddy", "jump"]
+
+# "Classic 4x3 Cel" preset: 3 rows x 4 cols sheets mapped to rich states.
+# state -> (sheet_row, sheet_col, frames, extra manifest keys)
+PRESET43_MAP = {
+    "idle": (0, 0, 4, {"sequence": [0, 0, 0, 1, 0, 2, 3, 0], "fps": 5}),
+    "walk": (1, 0, 4, {"fps": 9}),
+    "run": (1, 0, 4, {"fps": 13}),
+    "swim": (1, 0, 4, {"fps": 9}),
+    "play": (2, 0, 1, {}),
+    "prowl": (2, 0, 1, {}),
+    "stalk": (2, 0, 1, {}),
+    "picked": (2, 0, 1, {}),
+    "jump": (2, 0, 1, {}),
+    "happy": (2, 1, 1, {}),
+    "eat": (2, 1, 1, {}),
+    "mini_roar": (2, 1, 1, {}),
+    "roar": (2, 1, 1, {}),
+    "jaw_chomp": (2, 1, 1, {}),
+    "breath_puff": (2, 1, 1, {}),
+    "petted": (2, 1, 1, {}),
+    "focus_buddy": (2, 2, 1, {}),
+    "sit": (2, 2, 1, {}),
+    "bask": (2, 2, 1, {}),
+    "sleep": (2, 3, 1, {}),
+}
+
+# pack id (sheet filename stem) -> real breed_id for voice/traits/actions
+PRESET_BREED_MAP = {
+    "corgi": "corgi", "calico_cat": "calico", "lion_cub": "lion",
+    "baby_trex": "mini_trex", "axolotl": "pink_axolotl",
+    "white_tiger": "white_tiger", "bengal_tiger": "bengal_tiger",
+    "black_panther": "black_panther", "snow_leopard": "snow_leopard",
+    "baby_dragon": "baby_dragon", "alligator": "alligator",
+    "red_fox": "fox", "arctic_wolf": "arctic_wolf",
+    "giant_panda": "giant_panda",
+}
 STATE_CHOICES = ROW_STATE_DEFAULTS + ["run"]
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".apng"}
 _MAX_SOURCE = 2048
@@ -168,9 +204,14 @@ def _flood_fill(buf, w, h, ref, tolerance):
 
 
 def _chroma(buf, w, h, key, tolerance, kind):
-    """Key out `key` colour with a soft ramp + channel despill."""
+    """Key out `key` colour with a strict pure-neon threshold.
+
+    Only pixels within the soft ramp (adjacent to removed background)
+    are despilled — interior colours like bamboo green, emerald eyes or
+    warm fire tones are never touched, even when they share the key hue.
+    """
     t1 = max(2.0, tolerance * 1.05)
-    t2 = t1 + max(6.0, tolerance * 1.6)
+    t2 = t1 + max(6.0, tolerance * 2.2)
     t1sq, t2sq = t1 * t1, t2 * t2
     for idx in range(w * h):
         i = idx * 4
@@ -183,16 +224,53 @@ def _chroma(buf, w, h, key, tolerance, kind):
             continue
         if d2 < t2sq:
             buf[i + 3] = int(a * (math.sqrt(d2) - t1) / (t2 - t1))
-        # despill: pull the key-dominant channel back toward the others
+            # despill THIS edge pixel only (adjacent to removed key colour)
+            r, g, b = buf[i], buf[i + 1], buf[i + 2]
+            if kind == "green":
+                mx = max(r, b)
+                if g > mx:
+                    buf[i + 1] = int(mx + (g - mx) * 0.2)
+            elif kind == "magenta":
+                mx = max(g, b)
+                if r > mx:
+                    buf[i] = int(mx + (r - mx) * 0.2)
+    # adjacency despill: pixels within 2px of keyed-out background get the
+    # key channel clamped, killing neon fringe specks on dark outlines
+    # without touching interior colours (eyes, bamboo, bubbles).
+    edge = bytearray(w * h)
+    q = deque()
+    for idx in range(w * h):
+        if buf[idx * 4 + 3] == 0:
+            edge[idx] = 1
+            q.append((idx, 0))
+    while q:
+        idx, d = q.popleft()
+        if d >= 3:
+            continue
+        x, y = idx % w, idx // w
+        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if 0 <= nx < w and 0 <= ny < h:
+                nidx = ny * w + nx
+                if not edge[nidx]:
+                    edge[nidx] = 1
+                    q.append((nidx, d + 1))
+    for idx in range(w * h):
+        if not edge[idx]:
+            continue
+        i = idx * 4
+        if buf[i + 3] == 0:
+            continue
         r, g, b = buf[i], buf[i + 1], buf[i + 2]
         if kind == "green":
-            mx = max(r, b)
-            if g > mx:
-                buf[i + 1] = int(mx + (g - mx) * 0.25)
+            cap = max(r, b) + 24
+            if g > cap:
+                buf[i + 1] = cap
         elif kind == "magenta":
-            mx = max(g, b)
-            if r > mx:
-                buf[i] = int(mx + (r - mx) * 0.25)
+            cap = g + 24
+            if r > cap:
+                buf[i] = cap
+            if b > cap:
+                buf[i + 2] = cap
     return buf
 
 
@@ -390,14 +468,62 @@ def slice_islands(img, min_area=80):
     return rows
 
 
+def remove_watermarks(img):
+    """Remove tiny isolated sparkle watermarks from a cell's bottom-right
+    corner zone (bottom 20% x right 20%) only: components under 2% of the
+    main character's area sitting in that zone. Bubbles/details elsewhere
+    (e.g. near an axolotl's face) are never touched."""
+    buf, w, h = _buffer(img)
+    if w == 0 or h == 0:
+        return img
+    visited = bytearray(w * h)
+    comps = []
+    for start in range(w * h):
+        if visited[start] or buf[start * 4 + 3] <= 24:
+            continue
+        # BFS one connected component
+        q = deque([start])
+        visited[start] = 1
+        pixels = []
+        minx = maxx = start % w
+        miny = maxy = start // w
+        while q:
+            idx = q.popleft()
+            pixels.append(idx)
+            x, y = idx % w, idx // w
+            if x < minx: minx = x
+            if x > maxx: maxx = x
+            if y < miny: miny = y
+            if y > maxy: maxy = y
+            for nidx in ((idx - 1) if x > 0 else -1, (idx + 1) if x < w - 1 else -1,
+                         (idx - w) if y > 0 else -1, (idx + w) if y < h - 1 else -1):
+                if nidx >= 0 and not visited[nidx] and buf[nidx * 4 + 3] > 24:
+                    visited[nidx] = 1
+                    q.append(nidx)
+        comps.append((pixels, minx, miny, maxx, maxy))
+    if not comps:
+        return _from_buffer(buf, w, h)
+    main_area = max(len(c[0]) for c in comps)
+    zx, zy = w * 0.80, h * 0.80
+    for pixels, minx, miny, maxx, maxy in comps:
+        if len(pixels) >= 0.02 * main_area:
+            continue
+        # sparkle watermarks overlap the bottom-right corner zone
+        if maxx > zx and maxy > zy:
+            for idx in pixels:
+                buf[idx * 4 + 3] = 0
+    return _from_buffer(buf, w, h)
+
+
 # --------------------------------------------------------------------------
 # alignment
 # --------------------------------------------------------------------------
-def align_frames(frames):
+def align_frames(frames, target_h=None):
     """Tight-crop + foot-baseline/centre alignment onto a common canvas.
 
-    Returns (aligned_frames, canvas_w, canvas_h).  No per-frame rescale
-    (beyond a uniform cap), so poses keep their authored proportions.
+    Returns (aligned_frames, canvas_w, canvas_h).  With ``target_h`` all
+    frames are uniformly scaled (one shared factor) so the median pose
+    height lands on the target — consistent scale, no per-pose distortion.
     """
     tights = []
     for f in frames:
@@ -406,6 +532,13 @@ def align_frames(frames):
             tights.append(t)
     if not tights:
         return [], 1, 1
+    if target_h:
+        heights = sorted(t.height() for t in tights)
+        median_h = heights[len(heights) // 2] or 1
+        s = max(0.4, min(2.5, target_h / median_h))
+        tights = [t.scaled(max(1, int(t.width() * s)), max(1, int(t.height() * s)),
+                           Qt.AspectRatioMode.KeepAspectRatio,
+                           Qt.TransformationMode.SmoothTransformation) for t in tights]
     maxdim = max(max(t.width(), t.height()) for t in tights)
     if maxdim > _MAX_FRAME:
         s = _MAX_FRAME / maxdim
@@ -479,19 +612,33 @@ def collect_state_frames(source, *, mode="grid", rows=1, cols=1,
     # single sheet image
     img = remove_background(_cap(seq[0][1], max_side), bg_mode, tolerance)
     row_states = list(row_states or ROW_STATE_DEFAULTS)
-    if mode == "islands":
+    if mode == "preset43":
+        grid = slice_grid(img, 3, 4)
+        grid = [[remove_watermarks(c) for c in row] for row in grid]
+        for st, (r, c0, n, _extra) in PRESET43_MAP.items():
+            for cell in grid[r][c0:c0 + n]:
+                if tight_crop(cell) is not None:
+                    add(st, cell)
+    elif mode == "islands":
         grouped = slice_islands(img)
         if not grouped:
             grouped = [[img]]
+        # drop standalone sparkle islands (tiny vs the largest pose)
+        all_cells = [c for row in grouped for c in row]
+        if all_cells:
+            max_area = max(c.width() * c.height() for c in all_cells)
+            grouped = [[c for c in row if c.width() * c.height() >= 0.02 * max_area]
+                       or row for row in grouped]
         for i, row_cells in enumerate(grouped):
             st = row_states[i] if i < len(row_states) else ROW_STATE_DEFAULTS[i % len(ROW_STATE_DEFAULTS)]
             for cell in row_cells:
-                add(st, cell)
+                add(st, remove_watermarks(cell))
     else:
         grid = slice_grid(img, max(1, rows), max(1, cols))
         for i, row_cells in enumerate(grid):
             st = row_states[i] if i < len(row_states) else ROW_STATE_DEFAULTS[i % len(ROW_STATE_DEFAULTS)]
             for cell in row_cells:
+                cell = remove_watermarks(cell)
                 if tight_crop(cell) is not None:
                     add(st, cell)
     if "idle" not in states and states:
@@ -519,11 +666,72 @@ def preview_state_frames(source, **kw):
     return out
 
 
+def _build_pack_preset43(source, dest_root, *, name, tolerance, bg_mode,
+                         pixel_art, fps, breed_id, frame_target_h=208):
+    """Classic 4x3 cel sheet -> pack (grid layout preserved in sheet.png,
+    rich state mapping with per-state fps + idle blink sequence)."""
+    kind, seq = load_source(source)
+    if kind != "image":
+        raise PackError("the Classic 4x3 preset needs a single sheet image")
+    img = remove_background(_cap(seq[0][1], _MAX_SOURCE), bg_mode, tolerance)
+    grid = slice_grid(img, 3, 4)
+    grid = [[remove_watermarks(c) for c in row] for row in grid]
+    flat = [c for row in grid for c in row]
+    aligned, cw, ch = align_frames(flat, target_h=frame_target_h)
+    if len(aligned) != 12:
+        raise PackError("Classic 4x3 sheet must contain 12 poses "
+                        f"(found {len(aligned)} non-empty cells)")
+    if ch > 224:  # keep the whole set inside the ~190-220px HD band
+        _s = 224 / ch
+        cw, ch = max(1, int(cw * _s)), 224
+        aligned = [f.scaled(max(1, int(f.width() * _s)), ch,
+                            Qt.AspectRatioMode.KeepAspectRatio,
+                            Qt.TransformationMode.SmoothTransformation)
+                   for f in aligned]
+    _display = {"white_tiger": "White Tiger", "bengal_tiger": "Bengal Tiger",
+                "black_panther": "Black Panther", "lion_cub": "Lion Cub",
+                "snow_leopard": "Snow Leopard", "baby_dragon": "Baby Dragon",
+                "alligator": "Alligator", "baby_trex": "Baby T-Rex",
+                "corgi": "Corgi Puppy", "calico_cat": "Calico Kitten",
+                "red_fox": "Red Fox", "arctic_wolf": "Arctic Wolf",
+                "giant_panda": "Giant Panda", "axolotl": "Pink Axolotl"}
+    pack_name = name or _display.get(_sanitize_id(Path(source).stem),
+                                     Path(source).stem)
+    pack_id = _sanitize_id(Path(source).stem) if not name else _sanitize_id(pack_name)
+    pack_dir = _unique_pack_dir(Path(dest_root), pack_id)
+    sheet = QImage(cw * 4, ch * 3, QImage.Format.Format_ARGB32)
+    sheet.fill(QColor(0, 0, 0, 0))
+    pp = QPainter(sheet)
+    for i, fr in enumerate(aligned):
+        pp.drawImage((i % 4) * cw, (i // 4) * ch, fr)
+    pp.end()
+    sheet.save(str(pack_dir / "sheet.png"))
+    states_meta = {}
+    for st, (r, c0, n, extra) in PRESET43_MAP.items():
+        spec = {"file": "sheet.png", "col": c0, "row": r, "frames": n}
+        spec.update(extra)
+        states_meta[st] = spec
+    manifest = {"id": pack_id, "name": pack_name, "frame_w": int(cw),
+                "frame_h": int(ch), "fps": float(fps) if fps else 9,
+                "anchor": [0.5, 0.98], "flip_horizontal": False,
+                "pixel_art": bool(pixel_art), "states": states_meta}
+    if breed_id:
+        manifest["breed_id"] = breed_id
+    (pack_dir / "pack.json").write_text(json.dumps(manifest, indent=2),
+                                        encoding="utf-8")
+    return load_pack(pack_dir)
+
+
 def build_pack(source, dest_root, *, name=None, mode="grid", rows=1, cols=1,
                row_states=None, tolerance=28, bg_mode="auto",
-               pixel_art=False, fps=12):
+               pixel_art=False, fps=12, breed_id=None):
     """Convert `source` into a sprite pack under `dest_root`; returns the
     loaded SpritePack."""
+    if mode == "preset43":
+        return _build_pack_preset43(
+            source, dest_root, name=name, tolerance=tolerance,
+            bg_mode=bg_mode, pixel_art=pixel_art, fps=fps,
+            breed_id=breed_id or PRESET_BREED_MAP.get(_sanitize_id(Path(source).stem)))
     raw = collect_state_frames(source, mode=mode, rows=rows, cols=cols,
                                row_states=row_states, tolerance=tolerance,
                                bg_mode=bg_mode)
@@ -563,6 +771,8 @@ def build_pack(source, dest_root, *, name=None, mode="grid", rows=1, cols=1,
                 "frame_h": int(ch), "fps": float(fps) if fps else 12,
                 "anchor": [0.5, 0.98], "flip_horizontal": False,
                 "pixel_art": bool(pixel_art), "states": states_meta}
+    if breed_id:
+        manifest["breed_id"] = breed_id
     (pack_dir / "pack.json").write_text(json.dumps(manifest, indent=2),
                                         encoding="utf-8")
     return load_pack(pack_dir)

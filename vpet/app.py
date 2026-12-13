@@ -26,7 +26,7 @@ from .recorder import capture_widget_frames, encode_gif
 from .renderer import render_pixmap
 from .soundscape import LAYERS as SOUNDSCAPE_LAYERS, SoundscapePlayer
 from .sprites import discover_default_packs, import_media
-from .theme import apply_theme, menu_qss
+from .theme import apply_theme, broadcast_theme, menu_qss
 from .toys import LaserPointer
 
 logger = logging.getLogger(__name__)
@@ -146,6 +146,21 @@ class PetManager:
             logger.warning("skipping pet record with unknown breed: %r",
                            record.get("breed_id") if isinstance(record, dict) else record)
             return None
+        # HD Cel defaults everywhere: remap retired packs and attach the
+        # breed's bundled HD pack unless the user opted out ("none")
+        try:
+            from .sprites import LEGACY_PACK_MAP, default_pack_for_breed
+            _cfg = record.setdefault("cfg", {})
+            if _cfg.get("sprite_pack") != "none":
+                _sp = _cfg.get("sprite_pack")
+                if _sp in LEGACY_PACK_MAP:
+                    _cfg["sprite_pack"] = LEGACY_PACK_MAP[_sp]
+                elif not _sp:
+                    _pid = default_pack_for_breed(record.get("breed_id"))
+                    if _pid:
+                        _cfg["sprite_pack"] = _pid
+        except Exception:
+            logger.exception("HD pack auto-attach failed for %r", record.get("breed_id"))
         record.setdefault("id", str(uuid.uuid4()))
         win = PetWindow(self, record)
         if self.settings.get("paused"):
@@ -169,9 +184,9 @@ class PetManager:
         rec = storage.new_pet_record(breed_id, name, personality, cfg={})
         win = self.spawn_pet(rec)
         if win is not None:
-            win.say(f"Hi! I'm {win.name}! ♥", 2.5)
+            win.say(f"Hi! I'm {win.name}!", 2.5)
             if hasattr(self, "toast"):
-                self.toast(f"{win.name} joined the family! 🐾", f"{breed['name']} · {personality}")
+                self.toast(f"{win.name} joined the family", f"{breed['name']} · {personality}")
         return win
 
     def others_of(self, pet):
@@ -186,7 +201,7 @@ class PetManager:
         self.save_all()
         self._refresh_tray()
 
-    def toast(self, title, msg, icon="🐾", duration=4.5):
+    def toast(self, title, msg, icon="paw", duration=4.5):
         if ToastNotification is None:
             logger.info("toast (no Qt): %s — %s", title, msg)
             return None
@@ -217,7 +232,7 @@ class PetManager:
             if pet is None:
                 rec.setdefault("stats", {})
                 win = self.spawn_pet(rec)
-                if win: win.say(f"Hi! I'm {win.name}! ♥", 2.5)
+                if win: win.say(f"Hi! I'm {win.name}!", 2.5)
             else:
                 keep = pet.to_record()
                 rec["id"] = keep["id"]; rec["stats"] = keep.get("stats", {}); rec["pos"] = keep.get("pos")
@@ -326,11 +341,11 @@ class PetManager:
         for pack in packs:
             self.sprite_packs[pack.id] = pack
         if packs:
-            self.toast("Sprite pack imported! 🎨",
-                       ", ".join(p.name for p in packs) + " — reopen the Creator/Hub packs to use it.",
-                       icon="🎨", duration=5.0)
+            self.toast("Sprite pack imported",
+                       ", ".join(p.name for p in packs) + " — open Pets to adopt it.",
+                       icon="image", duration=5.0)
         else:
-            self.toast("Nothing imported", "Those files couldn't be used as sprite packs.", icon="⚠️")
+            self.toast("Nothing imported", "Those files couldn't be used as sprite packs.", icon="x")
         return packs
 
     def open_journal(self, pet):
@@ -401,7 +416,7 @@ class PetManager:
         elif ev == "break_complete":
             self.audio.play("pop")
             for pet in self.pets:
-                pet.say("☕ break's over — ready!", 2.0)
+                pet.say("Break's over — ready?", 2.0)
             self._focus_qttimer.stop()
             if self.focus_pill is not None:
                 self.focus_pill.hide()
@@ -411,19 +426,19 @@ class PetManager:
         self.audio.play("chime")  # completion chime bypasses the focus hush
         for pet in self.pets:
             pet.hearts(6); pet.sparkles(8)
-            pet.bond.add_milestone("Completed a focus session 🍅", "🍅")
+            pet.bond.add_milestone("Completed a focus session", "clock")
             pet._bond_gain("focus")
-            pet.say("🎉 Focus complete! ☕ break time", 3.0)
-        self.toast("🍅 Focus complete!", "Nice work — take a 5-minute break ☕", icon="🍅", duration=6.0)
+            pet.say("Focus complete. Break time.", 3.0)
+        self.toast("Focus complete", "Nice work — take a 5-minute break.", icon="clock", duration=6.0)
 
     def _sync_focus_ui(self):
         t = self.focus_timer
         if self.focus_pill is not None and t.active:
-            mode = "🍅 Focus" if t.is_focus else "☕ Break"
+            mode = "Focus" if t.is_focus else "Break"
             self.focus_pill.set_display(mode, t.label(), t.paused)
         if self._focus_pause_action is not None:
             self._focus_pause_action.setChecked(bool(t.active and t.paused))
-            self._focus_pause_action.setText("▶ Resume focus" if t.paused else "⏸ Pause focus")
+            self._focus_pause_action.setText("Resume focus" if t.paused else "Pause focus")
 
     # ------------------------------------------------------------- sound
     def play_sound(self, family_id, mood="happy"):
@@ -458,7 +473,7 @@ class PetManager:
         for pet in self.pets:
             if pet.brain.state not in ("sleep", "perch_sleep"):
                 pet.call_pet()
-                pet.say("Time for a 2-minute stretch? ☕", 3.0)
+                pet.say("Time for a 2-minute stretch?", 3.0)
                 break
 
     def _toggle_cowork(self, on):
@@ -507,8 +522,8 @@ class PetManager:
                     pet.brain.set_state("jump", short=True)
                     pet.particles.confetti(10)
                     pet._bond_gain("todo")
-                    pet.say(f"🎉 Done: {todos[index]['text']}", 2.2)
-                    self.spawn_item_for(pet, "food", "Treat biscuit", "🍪")
+                    pet.say(f" Done: {todos[index]['text']}", 2.2)
+                    self.spawn_item_for(pet, "food", "Treat biscuit", "cookie")
                     break
         self.save_all()
         return todos[index]
@@ -560,12 +575,12 @@ class PetManager:
     # ------------------------------------------------------------- GIF capture
     def start_gif_capture(self, pet):
         if self._gif_job is not None:
-            self.toast("🎬 Already capturing…", "One GIF at a time!", icon="🎬")
+            self.toast("Already capturing", "One GIF at a time.", icon="video")
             return None
         self._gif_job = {"pet": pet, "frames": [], "left": 30}
         self._gif_poll.setInterval(100)
         self._gif_poll.start()
-        pet.say("🎬 Recording 3s…", 1.2)
+        pet.say("Recording 3 seconds…", 1.2)
         return True
 
     def _gif_collect_step(self):
@@ -603,9 +618,9 @@ class PetManager:
             while True:
                 ok, payload = self._gif_queue.get_nowait()
                 if ok:
-                    self.toast("🎬 GIF saved!", os.path.basename(payload), icon="🎬", duration=6.0)
+                    self.toast("GIF saved", os.path.basename(payload), icon="video", duration=6.0)
                 else:
-                    self.toast("GIF capture failed", str(payload), icon="⚠️")
+                    self.toast("GIF capture failed", str(payload), icon="x")
         except queue.Empty:
             pass
         if self._gif_job is None and self._gif_queue.empty():
@@ -624,8 +639,8 @@ class PetManager:
 
     # ------------------------------------------------------------- tray
     def _make_icon(self):
-        pm = render_pixmap(BREED_BY_ID["corgi"], {}, state="idle", w=64, h=52)
-        return QIcon(pm)
+        from .brand import brand_icon
+        return brand_icon()
 
     def setup_tray(self):
         if not QSystemTrayIcon.isSystemTrayAvailable():
@@ -634,14 +649,14 @@ class PetManager:
         tray.setToolTip("VPet — your desktop animal companions")
         menu = QMenu()
         menu.setStyleSheet(menu_qss(bool(self.settings.get("theme_dark", False))))
-        menu.addAction("➕ Add a pet…", lambda: self.open_creator(None))
+        menu.addAction("Add a pet…", lambda: self.open_creator(None))
         menu.addAction("Quick commands  (Ctrl+Shift+Space)", lambda: self.open_palette())
-        pets_menu = menu.addMenu("🐾 My pets")
+        pets_menu = menu.addMenu("My pets")
         self._pets_menu = pets_menu
         menu.addSeparator()
-        act_sound = menu.addAction("🔊 Sounds"); act_sound.setCheckable(True); act_sound.setChecked(bool(self.settings.get("sound", True)))
+        act_sound = menu.addAction("Sounds"); act_sound.setCheckable(True); act_sound.setChecked(bool(self.settings.get("sound", True)))
         act_sound.triggered.connect(self._toggle_sound)
-        vol_menu = menu.addMenu("🔈 Volume")
+        vol_menu = menu.addMenu("Volume")
         self._vol_slider = QSlider(Qt.Orientation.Horizontal)
         self._vol_slider.setRange(0, 100)
         self._vol_slider.setValue(int(clamp01(self.settings.get("volume", 0.8)) * 100))
@@ -649,48 +664,78 @@ class PetManager:
         self._vol_slider.valueChanged.connect(self._on_volume_slider)
         vol_act = QWidgetAction(vol_menu); vol_act.setDefaultWidget(self._vol_slider)
         vol_menu.addAction(vol_act)
-        act_perch = menu.addAction("🪟 Perch on open windows")
+        act_perch = menu.addAction("Perch on open windows")
         act_perch.setCheckable(True); act_perch.setChecked(bool(self.settings.get("perch", True)))
         act_perch.triggered.connect(self._toggle_perch)
-        act_laser = menu.addAction("🔴 Laser pointer")
+        act_laser = menu.addAction("Laser pointer")
         act_laser.setCheckable(True); act_laser.setChecked(False)
         act_laser.triggered.connect(self.toggle_laser)
         self._laser_action = act_laser
-        act_cowork = menu.addAction("⌨ Co-Working buddy (typing rhythm)")
+        act_cowork = menu.addAction("Co-Working buddy (typing rhythm)")
         act_cowork.setCheckable(True); act_cowork.setChecked(bool(self.settings.get("cowork", False)))
         act_cowork.triggered.connect(self._toggle_cowork)
-        furn_menu = menu.addMenu("🛋 Place furniture")
+        furn_menu = menu.addMenu("Place furniture")
         for kind, (label, _c) in FURNITURE_KINDS.items():
             furn_menu.addAction(label, lambda _=False, k=kind: self.add_furniture(k))
-        focus_menu = menu.addMenu("🍅 Focus companion")
+        focus_menu = menu.addMenu("Focus companion")
         for label, secs in PRESETS.items():
             focus_menu.addAction(f"Start {label}", lambda _=False, s=secs: self.start_focus(s // 60))
         focus_menu.addAction("Custom minutes…", self._start_custom_focus)
         focus_menu.addSeparator()
-        act_fpause = focus_menu.addAction("⏸ Pause focus")
+        act_fpause = focus_menu.addAction("Pause focus")
         act_fpause.setCheckable(True); act_fpause.setChecked(False)
         act_fpause.triggered.connect(self._set_focus_paused)
         self._focus_pause_action = act_fpause
-        focus_menu.addAction("⏹ Stop session", self.stop_focus)
-        act_pill = focus_menu.addAction("📌 Show focus pill")
+        focus_menu.addAction("Stop session", self.stop_focus)
+        act_pill = focus_menu.addAction("Show focus pill")
         act_pill.setCheckable(True); act_pill.setChecked(bool(self.settings.get("focus_pill", True)))
         act_pill.triggered.connect(self._toggle_focus_pill)
-        act_fbreak = focus_menu.addAction("☕ 5-min break after focus")
+        act_fbreak = focus_menu.addAction("5-min break after focus")
         act_fbreak.setCheckable(True); act_fbreak.setChecked(bool(self.settings.get("focus_break", True)))
         act_fbreak.triggered.connect(self._toggle_focus_break)
-        act_pause = menu.addAction("⏸ Pause roaming (all pets sit tight)")
+        act_pause = menu.addAction("Pause roaming (all pets sit tight)")
         act_pause.setCheckable(True); act_pause.setChecked(bool(self.settings.get("paused", False)))
         act_pause.triggered.connect(self._toggle_pause)
-        act_ct = menu.addAction("👆 Click-through: all pets")
+        act_ct = menu.addAction("Click-through: all pets")
         act_ct.setCheckable(True); act_ct.triggered.connect(lambda on: [p.set_click_through(on) for p in self.pets])
-        act_start = menu.addAction("🚀 Launch at startup")
+        act_start = menu.addAction("Launch at startup")
         act_start.setCheckable(True); act_start.setChecked(bool(self.settings.get("startup", False)))
         act_start.triggered.connect(self._toggle_startup)
-        act_theme = menu.addAction("🌙 Dark cozy theme")
+        act_theme = menu.addAction("Dark cozy theme")
         act_theme.setCheckable(True); act_theme.setChecked(bool(self.settings.get("theme_dark", False)))
         act_theme.triggered.connect(self._toggle_theme)
         menu.addSeparator()
-        menu.addAction("❌ Quit VPet", self.quit_all)
+        menu.addAction("Quit VPet", self.quit_all)
+        try:
+            from .icons import icon_pixmap
+            _tray_icons = {
+                "Add a pet": "plus", "Quick commands": "sparkles", "My pets": "paw",
+                "Sounds": "volume", "Volume": "volume", "Perch on open windows": "window",
+                "Laser pointer": "laser", "Co-Working buddy": "keyboard",
+                "Place furniture": "bed", "Focus companion": "clock",
+                "Pause roaming": "pause", "Click-through": "mouse",
+                "Launch at startup": "power", "Dark cozy theme": "moon",
+                "Quit VPet": "x", "Pause focus": "pause", "Stop session": "stop",
+                "Show focus pill": "clock", "5-min break after focus": "clock",
+                "Custom minutes": "plus",
+            }
+            _c = "#F4F3EF" if self.settings.get("theme_dark") else "#161615"
+            for act in menu.actions():
+                label = act.text()
+                for prefix, name in _tray_icons.items():
+                    if label.startswith(prefix):
+                        act.setIcon(QIcon(icon_pixmap(name, 15, _c)))
+                        break
+            for act in vol_menu.actions():
+                if act.text():
+                    act.setIcon(QIcon(icon_pixmap("volume", 15, _c)))
+            for act in furn_menu.actions():
+                act.setIcon(QIcon(icon_pixmap("bed", 15, _c)))
+            for act in focus_menu.actions():
+                if act.text() and act.icon().isNull():
+                    act.setIcon(QIcon(icon_pixmap("clock", 15, _c)))
+        except Exception:
+            logger.debug("tray icons unavailable", exc_info=True)
         tray.setContextMenu(menu)
         tray.activated.connect(lambda r: self.open_hub() if r in (
             QSystemTrayIcon.ActivationReason.Trigger,
@@ -706,18 +751,33 @@ class PetManager:
             a = self._pets_menu.addAction("(no pets — right-click a pet or Add a pet)"); a.setEnabled(False); return
         for p in self.pets:
             sub = self._pets_menu.addMenu(f"{p.name} the {p.breed['name']}")
-            sub.addAction("📣 Call", p.call_pet)
-            sub.addAction("💤 Sleep / Wake", p.toggle_sleep)
-            act = sub.addAction("👆 Click-through"); act.setCheckable(True); act.setChecked(p.click_through)
+            try:
+                from .icons import icon_pixmap as _ip
+                _c = "#F4F3EF" if self.settings.get("theme_dark") else "#161615"
+                sub.menuAction().setIcon(QIcon(_ip("paw", 15, _c)))
+                _pet_icons = {"Call": "chat", "Sleep": "moon", "Click-through": "mouse",
+                              "Customize": "palette", "Pet Journal": "book",
+                              "Capture": "video", "Remove": "trash"}
+                for _act in sub.actions():
+                    for _p, _n in _pet_icons.items():
+                        if _act.text().startswith(_p):
+                            _act.setIcon(QIcon(_ip(_n, 15, _c)))
+                            break
+            except Exception:
+                pass
+            sub.addAction("Call", p.call_pet)
+            sub.addAction("Sleep / Wake", p.toggle_sleep)
+            act = sub.addAction("Click-through"); act.setCheckable(True); act.setChecked(p.click_through)
             act.triggered.connect(lambda on, pet=p: pet.set_click_through(on))
-            sub.addAction("🎨 Customize…", lambda pet=p: self.open_creator(pet))
-            sub.addAction("📖 Pet Journal", lambda pet=p: self.open_journal(pet))
-            sub.addAction("🎬 Capture 3s GIF", lambda pet=p: self.start_gif_capture(pet))
-            sub.addAction("🗑 Remove", lambda pet=p: self.remove_pet(pet))
+            sub.addAction("Customize…", lambda pet=p: self.open_creator(pet))
+            sub.addAction("Pet Journal", lambda pet=p: self.open_journal(pet))
+            sub.addAction("Capture 3s GIF", lambda pet=p: self.start_gif_capture(pet))
+            sub.addAction("Remove", lambda pet=p: self.remove_pet(pet))
 
     def _toggle_theme(self, on):
         self.settings["theme_dark"] = bool(on)
         apply_theme(self.app, bool(on))
+        broadcast_theme(self.app, bool(on))
         if self._tray is not None and self._tray.contextMenu() is not None:
             self._tray.contextMenu().setStyleSheet(menu_qss(bool(on)))
         self.save_all()
@@ -802,7 +862,7 @@ class PetManager:
                 return
         except OSError as e:
             logger.exception("could not change launch-at-startup setting")
-            self.toast("Startup setting failed", str(e), icon="⚠️", duration=6.0)
+            self.toast("Startup setting failed", str(e), icon="x", duration=6.0)
             sender = self.app.sender()
             if sender is not None and hasattr(sender, "setChecked"):
                 sender.setChecked(not on)
@@ -844,9 +904,24 @@ class PetManager:
 
 
 def main(argv=None):
+    try:
+        from .crashlog import install as _install_crashlog
+        _install_crashlog()
+    except Exception:
+        pass
     app = QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName("VPet")
     app.setOrganizationName("VPet")
+    try:
+        from .crashlog import refresh_path as _refresh_crashlog
+        _refresh_crashlog()
+    except Exception:
+        pass
+    try:
+        from .brand import brand_icon
+        app.setWindowIcon(brand_icon())
+    except Exception:
+        logger.debug("brand icon unavailable", exc_info=True)
     # Single instance: a second copy would fight over the same save file.
     lock_path = os.path.join(os.path.dirname(storage.data_path()), "vpet.lock")
     lock = QLockFile(lock_path)
@@ -854,7 +929,7 @@ def main(argv=None):
     if not lock.tryLock(100):
         if ToastNotification is not None:
             ToastNotification.show_toast("VPet is already running",
-                                         "See the tray icon — your pets are on duty 🐾",
+                                         "See the tray icon — your pets are on duty ",
                                          duration=3.0)
             QTimer.singleShot(1600, app.quit)
             return app.exec()
@@ -871,14 +946,16 @@ def main(argv=None):
         # friendly first-run default: a real bundled sprite pack is the
         # hero experience (procedural art is the fallback only)
         _first_cfg = {}
-        if getattr(mgr, "sprite_packs", {}).get("chibi_corgi") is not None:
+        if getattr(mgr, "sprite_packs", {}).get("corgi") is not None:
+            _first_cfg["sprite_pack"] = "corgi"
+        elif getattr(mgr, "sprite_packs", {}).get("chibi_corgi") is not None:
             _first_cfg["sprite_pack"] = "chibi_corgi"
         rec = storage.new_pet_record("corgi", "Mochi", "playful", cfg=_first_cfg)
         win = mgr.spawn_pet(rec)
-        if win: win.say("Hi! I'm Mochi! ♥ Right-click me!", 4)
+        if win: win.say("Hi! I'm Mochi!", 4)
     mgr.setup_tray()
     if mgr._tray is None:
-        mgr.toast("Welcome to VPet! 🐾",
+        mgr.toast("Welcome to VPet! ",
                   "Right-click your pet to feed, play and customize it — or open the Companion Hub from the pet menu.",
                   duration=8.0)
     rc = app.exec()

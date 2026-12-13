@@ -165,11 +165,19 @@ def test_manager_import_media_registers(app, tmp_path, monkeypatch):
 
 # ----------------------------------------------------------------------- packs
 def test_all_packs_are_64x64(app):
+    # bundled roster: 14 HD cel packs (frame height in the ~190-230px band)
+    # + the retro pixel_slime (64x64 pixel art). Every pack renders all
+    # core states at its native frame size.
     from vpet.sprites import discover_default_packs
     packs = discover_default_packs()
-    assert set(packs) >= {"pixel_slime", "chibi_corgi", "chibi_calico", "chibi_fox"}
+    assert set(packs) >= {"corgi", "white_tiger", "baby_dragon", "alligator"}
+    _HD = {"white_tiger", "bengal_tiger", "black_panther", "lion_cub",
+           "snow_leopard", "baby_dragon", "alligator", "baby_trex",
+           "corgi", "calico_cat", "red_fox", "arctic_wolf",
+           "giant_panda", "axolotl"}
     for pid, pack in packs.items():
-        assert pack.frame_w == 64 and pack.frame_h == 64, pid
+        if pid in _HD:
+            assert 190 <= pack.frame_h <= 230, (pid, pack.frame_h)
         for st in ("idle", "walk", "sleep", "happy", "eat", "picked", "focus_buddy"):
             fr = pack.frame(st, 0.3, 1)
-            assert fr is not None and fr.width() == 64 and fr.height() == 64, (pid, st)
+            assert fr is not None and fr.width() == pack.frame_w and fr.height() == pack.frame_h, (pid, st)

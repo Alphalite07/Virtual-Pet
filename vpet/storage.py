@@ -99,12 +99,25 @@ def _normalize_pet(raw):
         return None
     updated = _finite_float(raw.get("updated_at"), time.time())
     from .progression import normalize_bond  # local import: no cycle at module load
+    cfg = dict(raw["cfg"]) if isinstance(raw.get("cfg"), dict) else {}
+    # HD Cel auto-upgrade: legacy chibi packs remap to their HD successors;
+    # pets with no pack chosen ("" / missing) adopt their breed's HD Cel
+    # pack automatically. An explicit "none" (procedural opt-out) is kept.
+    if cfg.get("sprite_pack") != "none":
+        from .sprites import LEGACY_PACK_MAP, default_pack_for_breed
+        sp = cfg.get("sprite_pack")
+        if sp in LEGACY_PACK_MAP:
+            cfg["sprite_pack"] = LEGACY_PACK_MAP[sp]
+        elif not sp:
+            _pid = default_pack_for_breed(breed_id)
+            if _pid:
+                cfg["sprite_pack"] = _pid
     return {
         "id": str(raw.get("id") or uuid.uuid4()),
         "breed_id": breed_id,
         "name": str(raw.get("name") or "Pet"),
         "personality": str(raw.get("personality") or "playful"),
-        "cfg": dict(raw["cfg"]) if isinstance(raw.get("cfg"), dict) else {},
+        "cfg": cfg,
         "stats": _normalize_stats(raw.get("stats")),
         "pos": _normalize_pos(raw.get("pos")),
         "bond": normalize_bond(raw.get("bond")),  # v1 saves migrate to sane defaults

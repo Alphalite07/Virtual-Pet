@@ -202,16 +202,16 @@ def test_social_actions_and_friendship(app):
 def test_sprite_pack_discovery_and_frames(app):
     from vpet.sprites import discover_packs, default_pack_dirs
     packs = discover_packs(default_pack_dirs())
-    assert "pixel_slime" in packs
-    pack = packs["pixel_slime"]
+    assert "corgi" in packs
+    pack = packs["corgi"]
     idle = pack.frame("idle", 0.0, 1)
     assert idle is not None and idle.width() == pack.frame_w and idle.height() == pack.frame_h
     w1 = pack.frame("walk", 0.0, 1)
-    w2 = pack.frame("walk", 0.2, 1)    # fps 6 -> second frame (0.34 would wrap to frame 0)
+    w2 = pack.frame("walk", 0.2, 1)    # walk fps 9 -> frame 1 differs
     i1, i2 = w1.toImage(), w2.toImage()
-    diffs = sum(1 for y in range(32) for x in range(32)
+    diffs = sum(1 for y in range(0, i1.height(), 3) for x in range(0, i1.width(), 3)
                 if i1.pixelColor(x, y).rgba() != i2.pixelColor(x, y).rgba())
-    assert diffs > 40   # squash frames genuinely differ
+    assert diffs > 40   # walk frames genuinely differ
     assert pack.frame("sleep", 0.0, 1) is not None       # dedicated sleep frame
     assert pack.frame("run", 0.0, 1) is not None         # falls back to walk
     assert pack.frame("nonexistent_state", 0.0, 1) is not None  # falls back to idle
@@ -259,7 +259,7 @@ def test_pet_paints_sprite_pack(app):
         def mark_dirty(self): pass
         def get_sprite_pack(self, pid): return packs.get(pid)
         def focus_active(self): return False
-    rec = storage.new_pet_record("corgi", "Slimed", "playful", cfg={"sprite_pack": "pixel_slime"})
+    rec = storage.new_pet_record("corgi", "Slimed", "playful", cfg={"sprite_pack": "corgi"})
     pet = PetWindow(M(), rec)
     pet.show(); app.processEvents()
     grab = pet.grab().toImage()
